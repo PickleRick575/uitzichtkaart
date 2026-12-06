@@ -35,7 +35,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 #res{list-style:none;margin:6px 0 0;padding:0}
 #res li button{display:block;width:100%;text-align:left;background:none;border-radius:8px;font-weight:500;min-height:40px;padding:6px 8px;font-size:15px}
 #res li button:hover{background:var(--chip)}
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:14px 0 8px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:14px 0 8px}
 .seg button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:8px 12px;text-align:left;line-height:1.2}
 .seg button small{font-weight:500;color:var(--mute);font-size:13px}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -62,6 +62,13 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 #read{position:fixed;right:12px;bottom:36px;z-index:2;background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 10px;font-size:14px;box-shadow:0 4px 14px #0004;display:none;font-variant-numeric:tabular-nums}
 .pin{width:22px;height:22px;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 2px 8px #0008}
 .pin.stand{background:#17211d}
+.pin.ant{background:#7c3aed;display:grid;place-items:center;color:#fff;font:700 11px/1 Barlow,sans-serif;width:24px;height:24px}
+#link{margin-top:10px;padding:10px;border-radius:10px;background:var(--chip)}
+#link .verdict{font-size:18px;font-weight:700;line-height:1.2;margin:2px 0 4px}
+#link .ok{color:#12804a}#link .bad{color:#c81e3a}#link .warn{color:#b45309}
+#prof{width:100%;height:170px;display:block;margin-top:6px}
+#link dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0 0;font-size:14px}
+#link dt{color:var(--mute)}#link dd{margin:0;font-variant-numeric:tabular-nums}
 #tog{display:none}
 #pinfo{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--chip)}
 #pinfo .mg{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
@@ -97,6 +104,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
   <div class="seg" role="group" aria-label="Wat wil je weten?">
     <button id="m-doel" aria-pressed="true">Doel<small>Vanwaar zie ik dit?</small></button>
     <button id="m-stand" aria-pressed="false">Standplaats<small>Wat zie ik hiervandaan?</small></button>
+    <button id="m-link" aria-pressed="false">Verbinding<small>Zicht tussen 2 antennes</small></button>
   </div>
   <p class="hint fold" id="hint"></p>
   <div id="status">
@@ -111,6 +119,16 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
       <div class="row"><button type="button" id="copy">Kopieer MGRS</button><button type="button" id="clear">Wissen</button></div>
       <div id="chmhint" class="mute" hidden style="margin-top:8px;font-size:14px">Hier zijn nog geen gemeten boomhoogtes. Haal ze op met het script in de projectmap: <button type="button" id="chmcopy">Kopieer opdracht</button></div>
     </div>
+  </div>
+  <div id="link" hidden>
+    <label class="sl">Antennehoogte A <output id="o-antA"></output><input type="range" id="antA" min="0" max="100" step="0.5"></label>
+    <label class="sl">Antennehoogte B <output id="o-antB"></output><input type="range" id="antB" min="0" max="100" step="0.5"></label>
+    <div class="row" style="margin:4px 0"><span>Frequentie</span>
+      <select id="freq"><option value="0">Alleen zichtlijn</option><option value="0.433">433 MHz</option><option value="0.868">868 MHz</option><option value="1.3">1,3 GHz</option><option value="2.4">2,4 GHz</option><option value="5.8">5,8 GHz</option></select>
+    </div>
+    <div id="l-res"><p class="mute" style="margin:6px 0 0">Tik op de kaart voor antenne A, daarna voor antenne B.</p></div>
+    <svg id="prof" hidden role="img" aria-label="Hoogteprofiel tussen A en B"></svg>
+    <div class="row" style="margin-top:6px"><button type="button" id="newA">Nieuw punt A</button><button type="button" id="swapAB">A en B wisselen</button></div>
   </div>
   <div class="leg fold">
     <span><b style="background:#ffd028"></b><span id="lg-vis">zichtbaar</span></span>
@@ -141,7 +159,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 <script>
 {
 const $ = s => document.querySelector(s);
-const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true};
+const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, antA:10, antB:2, freq:0};
 try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
 const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
@@ -351,6 +369,7 @@ function viewshed(g, hSrc, hCell, trees, osm) {
 }
 
 /* ---------- lagen ---------- */
+let linkB = null, markerB = null, pickA = false;
 let G = null, VIS = null, pt = null, busy = false, marker = null, readyOk, runId = 0;
 const ready = new Promise(r => readyOk = r);
 // De overlays worden als eigen kaarttegels geserveerd (protocol uzk://). Een image-source
@@ -563,6 +582,118 @@ function drawGeb() {
 }
 const gebLoad = fetch('boom/gebieden.json', {cache:'no-cache'}).then(r => r.ok ? r.json() : []).then(j => { GEB = Array.isArray(j) ? j : []; }).catch(() => {});
 
+/* ---------- verbinding tussen twee antennes ---------- */
+// Profiel van A naar B door het analyseraster: terrein (bilineair) + bomen, met de bolling van de aarde
+// (k = 4/3, gebruikelijk voor radio). Met een frequentie ook de eerste Fresnelzone: 60% vrij geldt als goed.
+function setB(c) {
+  linkB = c;
+  if (markerB) { markerB.remove(); markerB = null; }
+  if (map.getSource('linkln')) map.getSource('linkln').setData({type:'FeatureCollection', features:[]});
+  if (c) {
+    const el = document.createElement('div'); el.className = 'pin ant'; el.textContent = 'B';
+    markerB = new maplibregl.Marker({element:el}).setLngLat(c).addTo(map);
+  }
+  linkUpdate();
+}
+const demAt = (g, x, y) => {
+  const u = Math.min(Math.max(x - 0.5, 0), g.w - 1.001), v = Math.min(Math.max(y - 0.5, 0), g.h - 1.001);
+  const i = u | 0, j = v | 0, fu = u - i, fv = v - j, p = j * g.w + i, d = g.dem;
+  return (d[p] * (1 - fu) + d[p + 1] * fu) * (1 - fv) + (d[p + g.w] * (1 - fu) + d[p + g.w + 1] * fu) * fv;
+};
+function bearing(a, b) {
+  const f1 = a[1] * RAD, f2 = b[1] * RAD, dl = (b[0] - a[0]) * RAD;
+  return (Math.atan2(Math.sin(dl) * Math.cos(f2), Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)) / RAD + 360) % 360;
+}
+function linkProfile(g) {
+  const bx = lon2x(linkB[0], g.z) - g.x0, by = lat2y(linkB[1], g.z) - g.y0;
+  if (bx < 0 || by < 0 || bx >= g.w || by >= g.h) return null;
+  const L = Math.hypot(bx - g.ox, by - g.oy), n = Math.max(2, Math.ceil(L * 2)), D = L * g.mpp, Re = 6371000 * 4 / 3;
+  const P = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, x = g.ox + (bx - g.ox) * t, y = g.oy + (by - g.oy) * t, idx = (y | 0) * g.w + (x | 0), d = t * D;
+    const bulge = d * (D - d) / (2 * Re);
+    const near = Math.min(d, D - d) < Math.max(1.5 * g.mpp, 10); // eigen cel van een antenne telt niet als obstakel
+    const th = !S.useTrees || near ? 0 : g.cov[idx] ? g.chm[idx] : g.tree[idx] && g.forestOK ? S.tree : 0;
+    P.push({d, z:demAt(g, x, y) + bulge, th});
+  }
+  return {P, D};
+}
+function linkUpdate() {
+  const box = $('#l-res'), svg = $('#prof');
+  if (S.mode !== 'link') return;
+  if (!pt || !G) { svg.hidden = true; return; }
+  if (!linkB) { svg.hidden = true; box.innerHTML = '<p class="mute" style="margin:6px 0 0">Tik nu op de kaart voor antenne B.</p>'; return; }
+  const pr = linkProfile(G);
+  if (!pr) { svg.hidden = true; box.innerHTML = '<p class="bad" style="margin:6px 0 0">B ligt buiten het berekende gebied. Vergroot de straal of kies B dichterbij.</p>'; return; }
+  const {P, D} = pr, f = S.freq, zA = P[0].z + S.antA, zB = P[P.length - 1].z + S.antB;
+  const fres = d => f ? 17.32 * Math.sqrt((d / 1000) * ((D - d) / 1000) / (f * D / 1000)) : 0;
+  let worst = {c:Infinity}, worstF = {c:Infinity}, needA = 0, needB = 0;
+  for (const p of P) {
+    const t = p.d / D;
+    if (t <= 0 || t >= 1) continue;
+    const top = p.z + p.th, los = zA + (zB - zA) * t, c = los - top;
+    if (c < worst.c) worst = {c, p, by:p.th > 0 && los < p.z + p.th && los >= p.z ? 'bomen' : 'terrein'};
+    const cf = c - 0.6 * fres(p.d);
+    if (cf < worstF.c) worstF = {c:cf, p};
+    // benodigde antennehoogte als de andere antenne blijft staan (met 60% Fresnel als er een frequentie is)
+    const need = top + 0.6 * fres(p.d);
+    needA = Math.max(needA, (need - zB * t) / (1 - t) - P[0].z);
+    needB = Math.max(needB, (need - zA * (1 - t)) / t - P[P.length - 1].z);
+  }
+  const clear = worst.c >= 0, fOK = !f || worstF.c >= 0;
+  const cls = !clear ? 'bad' : fOK ? 'ok' : 'warn';
+  const head = !clear ? `Geen zicht: geblokkeerd door ${worst.by} op ${fmt(worst.p.d / 1000, 2)} km (${fmt(-worst.c, 1)} m te hoog)`
+    : fOK ? (f ? 'Vrij zicht, Fresnelzone voldoende vrij' : 'Vrij zicht')
+    : `Zicht vrij, maar de Fresnelzone is beperkt op ${fmt(worstF.p.d / 1000, 2)} km`;
+  const az = bearing(pt, linkB), fspl = f ? 20 * Math.log10(D / 1000) + 20 * Math.log10(f * 1000) + 32.44 : 0;
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  const need = (h, other) => h <= 0 ? `0 m (huidige hoogte volstaat)` : h > 1000 ? 'meer dan 1 km: praktisch niet haalbaar' : `${fmt(h, 1)} m antenne (${other} blijft ${fmt(other === 'A' ? S.antA : S.antB, 1)} m)`;
+  box.innerHTML = `<div class="verdict ${cls}">${head}</div><dl>`
+    + row('Afstand', `${fmt(D / 1000, 2)} km`)
+    + row('Richting A→B', `${fmt(az)}° · ${fmt(az * 6400 / 360)} mil`)
+    + row('Hoogte A / B', `${fmt(P[0].z)} m + ${fmt(S.antA, 1)} / ${fmt(P[P.length - 1].z)} m + ${fmt(S.antB, 1)}`)
+    + row('Kleinste marge', `${worst.c >= 0 ? '' : '−'}${fmt(Math.abs(worst.c), 1)} m${f ? ` (Fresnel 60%: ${worstF.c >= 0 ? '' : '−'}${fmt(Math.abs(worstF.c), 1)} m)` : ''}`)
+    + row('Nodig bij A', need(needA, 'B'))
+    + row('Nodig bij B', need(needB, 'A'))
+    + (f ? row('Vrije-ruimteverlies', `${fmt(fspl, 1)} dB`) : '')
+    + row('B in MGRS', toMGRS(linkB[0], linkB[1]))
+    + '</dl>';
+  // lijn op de kaart
+  const ln = {type:'FeatureCollection', features:[{type:'Feature', properties:{ok:clear ? 1 : 0}, geometry:{type:'LineString', coordinates:[pt, linkB]}}]};
+  if (map.getSource('linkln')) map.getSource('linkln').setData(ln);
+  else {
+    map.addSource('linkln', {type:'geojson', data:ln});
+    map.addLayer({id:'linkln', type:'line', source:'linkln', paint:{'line-color':['case', ['==', ['get', 'ok'], 1], '#12804a', '#c81e3a'], 'line-width':3}});
+  }
+  drawProfile(P, D, zA, zB, fres, worst, clear);
+}
+function drawProfile(P, D, zA, zB, fres, worst, clear) {
+  const svg = $('#prof'); svg.hidden = false;
+  const W = svg.clientWidth || 300, H = svg.clientHeight || 170, pl = 6, pr = 6, pt0 = 14, pb = 18;
+  let lo = Infinity, hi = -Infinity;
+  for (const p of P) { lo = Math.min(lo, p.z); hi = Math.max(hi, p.z + p.th); }
+  hi = Math.max(hi, zA, zB); lo -= (hi - lo) * 0.08 + 5; hi += (hi - lo) * 0.08 + 5;
+  const X = d => pl + d / D * (W - pl - pr), Y = z => pt0 + (hi - z) / (hi - lo) * (H - pt0 - pb);
+  const step = Math.max(1, Math.floor(P.length / (W * 1.5)));
+  const pts = P.filter((_, i) => i % step === 0 || i === P.length - 1);
+  const ground = `M${X(0)},${H - pb} ` + pts.map(p => `L${X(p.d).toFixed(1)},${Y(p.z).toFixed(1)}`).join(' ') + ` L${X(D)},${H - pb} Z`;
+  const trees = `M${X(0)},${Y(pts[0].z)} ` + pts.map(p => `L${X(p.d).toFixed(1)},${Y(p.z + p.th).toFixed(1)}`).join(' ')
+    + ' ' + pts.slice().reverse().map(p => `L${X(p.d).toFixed(1)},${Y(p.z).toFixed(1)}`).join(' ') + ' Z';
+  const fz = S.freq ? 'M' + pts.map(p => { const t = p.d / D; return `${X(p.d).toFixed(1)},${Y(zA + (zB - zA) * t - 0.6 * fres(p.d)).toFixed(1)}`; }).join(' L') : '';
+  const col = clear ? '#12804a' : '#c81e3a';
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = `<path d="${ground}" fill="#b8a585"/><path d="${trees}" fill="#2f7d4a"/>`
+    + (fz ? `<path d="${fz}" fill="none" stroke="#b45309" stroke-width="1.2" stroke-dasharray="4 3"/>` : '')
+    + `<line x1="${X(0)}" y1="${Y(P[0].z)}" x2="${X(0)}" y2="${Y(zA)}" stroke="#7c3aed" stroke-width="2"/>`
+    + `<line x1="${X(D)}" y1="${Y(P[P.length - 1].z)}" x2="${X(D)}" y2="${Y(zB)}" stroke="#7c3aed" stroke-width="2"/>`
+    + `<line x1="${X(0)}" y1="${Y(zA)}" x2="${X(D)}" y2="${Y(zB)}" stroke="${col}" stroke-width="2"/>`
+    + (!clear ? `<circle cx="${X(worst.p.d)}" cy="${Y(worst.p.z + worst.p.th)}" r="4" fill="#c81e3a" stroke="#fff" stroke-width="1.5"/>` : '')
+    + `<text x="${X(0) + 2}" y="11" font-size="11" fill="currentColor">A ${fmt(zA)} m</text>`
+    + `<text x="${X(D) - 2}" y="11" font-size="11" fill="currentColor" text-anchor="end">B ${fmt(zB)} m</text>`
+    + `<text x="${X(0)}" y="${H - 4}" font-size="11" fill="currentColor">0</text>`
+    + `<text x="${X(D)}" y="${H - 4}" font-size="11" fill="currentColor" text-anchor="end">${fmt(D / 1000, 2)} km</text>`;
+}
+
 /* ---------- status ---------- */
 function progress(f, text) {
   $('#bar').style.display = f == null ? 'none' : 'block';
@@ -572,8 +703,10 @@ function progress(f, text) {
 function hint() {
   $('#hint').textContent = S.mode === 'doel'
     ? 'Tik op de kaart op wat je wilt zien: een top, een meer, een gebouw. Geel wordt dan de plekken van waaruit dat doel te zien is.'
-    : 'Tik op de kaart op je standplaats. Geel wordt dan alles wat je vanaf daar kunt zien.';
-  $('#lg-vis').textContent = S.mode === 'doel' ? 'doel zichtbaar vanaf hier' : 'zichtbaar vanaf standplaats';
+    : S.mode === 'stand' ? 'Tik op de kaart op je standplaats. Geel wordt dan alles wat je vanaf daar kunt zien.'
+    : 'Tik op de kaart voor antenne A en daarna voor antenne B. Je ziet of er vrij zicht is, met het hoogteprofiel ertussen. Geel: waar antenne B zicht op A zou hebben.';
+  $('#lg-vis').textContent = S.mode === 'doel' ? 'doel zichtbaar vanaf hier' : S.mode === 'stand' ? 'zichtbaar vanaf standplaats' : 'antenne B ziet A';
+  $('#link').hidden = S.mode !== 'link';
 }
 
 /* ---------- berekenen ---------- */
@@ -583,7 +716,9 @@ async function run() {
   busy = true;
   await ready; await gebLoad;
   const [lng, lat] = pt, Rm = S.R * 1000;
-  const el = document.createElement('div'); el.className = 'pin' + (S.mode === 'stand' ? ' stand' : '');
+  const el = document.createElement('div'); el.className = 'pin' + (S.mode === 'stand' ? ' stand' : S.mode === 'link' ? ' ant' : '');
+  if (S.mode === 'link') el.textContent = 'A';
+  setB(null);
   if (marker) marker.remove();
   marker = new maplibregl.Marker({element:el}).setLngLat(pt).addTo(map);
   ring(lng, lat, Rm);
@@ -617,30 +752,33 @@ async function run() {
 function compute() {
   if (!G) return;
   const t0 = performance.now();
-  const doel = S.mode === 'doel';
-  VIS = viewshed(G, doel ? S.tgt : S.eye, doel ? S.eye : S.tgt, S.useTrees, !!G.forestOK);
+  const doel = S.mode === 'doel', link = S.mode === 'link';
+  VIS = viewshed(G, link ? S.antA : doel ? S.tgt : S.eye, link ? S.antB : doel ? S.eye : S.tgt, S.useTrees, !!G.forestOK);
   let v = 0, all = 0;
   for (const x of VIS) { if (x) all++; if (x === 2) v++; }
   setLayer('vs', i => VIS[i] === 2 ? [255, 208, 40, 165] : VIS[i] === 1 ? [20, 34, 34, 95] : null);
   const pct = Math.round(v / all * 100), h0 = G.dem[(G.oy | 0) * G.w + (G.ox | 0)];
-  $('#big').textContent = doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
+  $('#big').textContent = link ? `Antenne B ziet A vanaf ${pct}% van het gebied` : doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
   const cf = G.chmFrac, osmTxt = G.forestOK ? `OSM-bos ${S.tree} m hoog` : G.forestOK === null ? 'OSM-bos wordt nog opgehaald…' : G.forestOK === false ? 'OSM-bos nu niet bereikbaar, daar zonder bos' : '';
   const bos = !S.useTrees ? 'zonder bos' : cf >= 0.999 ? 'gemeten boomhoogtes (Meta, ~1 m)' : cf > 0 ? `gemeten boomhoogtes voor ${Math.round(cf * 100)}%, elders ${osmTxt}` : osmTxt || 'zonder bos';
   $('#chmhint').hidden = cf >= 0.99;
-  progress(null, `${doel ? 'Doel' : 'Standplaats'} op ${fmt(h0)} m · straal ${S.R} km · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (data ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m) · ${bos} · ${fmt(performance.now() - t0)} ms`);
+  progress(null, `${link ? 'Antenne A' : doel ? 'Doel' : 'Standplaats'} op ${fmt(h0)} m · straal ${S.R} km · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (data ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m) · ${bos} · ${fmt(performance.now() - t0)} ms`);
+  linkUpdate();
 }
 
 /* ---------- invoer ---------- */
 function choose(c) {
+  if (S.mode === 'link' && pt && G && !pickA) { $('#res').textContent = ''; return setB([c[0], c[1]]); }
+  pickA = false;
   pt = [c[0], c[1]];
   $('#res').textContent = '';
   if (innerWidth <= 700) $('#panel').classList.add('dicht');
   run();
 }
 function clearAll() {
-  runId++; busy = false; pt = null; G = null; VIS = null;
+  runId++; busy = false; pt = null; G = null; VIS = null; setB(null);
   if (marker) { marker.remove(); marker = null; }
-  for (const id of ['vs', 'bos', 'ring']) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); }
+  for (const id of ['vs', 'bos', 'ring', 'linkln']) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); }
   $('#pinfo').hidden = true; $('#start').hidden = false; $('#big').textContent = '';
   progress(null, 'Of typ coördinaten in het zoekveld (MGRS of graden): dan wordt dat punt meteen gekozen.');
 }
@@ -676,14 +814,24 @@ function setMode(m) {
   S.mode = m; save();
   $('#m-doel').setAttribute('aria-pressed', m === 'doel');
   $('#m-stand').setAttribute('aria-pressed', m === 'stand');
+  $('#m-link').setAttribute('aria-pressed', m === 'link');
   hint();
-  if (marker) marker.getElement().classList.toggle('stand', m === 'stand');
+  if (marker) {
+    const el = marker.getElement();
+    el.classList.toggle('stand', m === 'stand'); el.classList.toggle('ant', m === 'link'); el.textContent = m === 'link' ? 'A' : '';
+  }
+  if (m !== 'link') setB(null);
   if (G && !busy) compute();
 }
 $('#m-doel').onclick = () => setMode('doel');
 $('#m-stand').onclick = () => setMode('stand');
+$('#m-link').onclick = () => setMode('link');
+$('#newA').onclick = () => { pickA = true; $('#l-res').innerHTML = '<p class="mute" style="margin:6px 0 0">Tik op de kaart voor het nieuwe punt A.</p>'; };
+$('#swapAB').onclick = () => { if (pt && linkB) { const a = pt; pt = linkB; const b = a; run().then(() => setB(b)); } };
+$('#freq').value = S.freq;
+$('#freq').onchange = e => { S.freq = +e.target.value; save(); linkUpdate(); };
 
-const SL = {R:v => v + ' km', eye:v => fmt(+v, 1) + ' m', tgt:v => v + ' m', tree:v => v + ' m'};
+const SL = {antA:v => fmt(+v, 1) + ' m', antB:v => fmt(+v, 1) + ' m', R:v => v + ' km', eye:v => fmt(+v, 1) + ' m', tgt:v => v + ' m', tree:v => v + ' m'};
 for (const k in SL) {
   const inp = $('#' + k), out = $('#o-' + k);
   inp.value = S[k]; out.textContent = SL[k](S[k]);
@@ -765,7 +913,7 @@ map.on('load', () => {
   try { map.setSky({'sky-color':'#8fb8d8', 'horizon-color':'#dde6ea', 'fog-color':'#e3e9ec', 'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.5}); } catch {}
 });
 hint(); setMode(S.mode);
-window.UZK = {map, toMGRS, fromMGRS, ll2utm, utm2ll, get G() { return G; }, get VIS() { return VIS; }, run:(lng, lat) => { pt = [lng, lat]; return run(); }};
+window.UZK = {map, choose: c => choose(c), toMGRS, fromMGRS, ll2utm, utm2ll, get G() { return G; }, get VIS() { return VIS; }, run:(lng, lat) => { pt = [lng, lat]; return run(); }};
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

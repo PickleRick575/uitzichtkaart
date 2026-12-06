@@ -1,6 +1,6 @@
 // Eigen bestanden: eerst netwerk, dan cache. Kaart- en hoogtetegels: eerst cache,
 // zodat gebieden die je al bekeken hebt ook zonder bereik (in de bergen) werken.
-const C = 'uzk-v6';
+const C = 'uzk-v7';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
