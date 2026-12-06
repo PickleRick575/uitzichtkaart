@@ -2,7 +2,7 @@
 
 Webapp die laat zien of er vrije zichtlijn is van een grondstation (A) naar een drone (B), over terrein, bomen, gebouwen en masten, met de kromming van de aarde. Na de berekening verschijnt onderin een groot hoogteprofiel met de zichtlijn, de Fresnelzone en precies wat er blokkeert.
 
-(Voorheen "Uitzichtkaart", met zichtkaarten voor doel en standplaats. Die zijn eruit gehaald; alleen de verbinding A → drone is gebleven.)
+(Voorheen "Uitzichtkaart", met zichtkaarten voor doel en standplaats. Die zijn eruit gehaald; alleen de verbinding A → drone en de dekkingscirkel rond A zijn gebleven.)
 
 ## Starten
 
@@ -19,6 +19,8 @@ Dat start `python -m http.server` op poort 8765 en opent http://localhost:8765/.
 3. Tik opnieuw om B te verplaatsen, of sleep A of B. "Wissel A en B" draait ze om.
 
 Instellingen: antennehoogte A (m), vlieghoogte B tot 14.500 ft (voet of meter, AGL of AMSL) en de frequentie. Hoogte en frequentie wijzigen rekent direct opnieuw, zonder nieuwe data.
+
+**Dekkingscirkel:** zodra A gekozen is, kleurt de kaart binnen de ingestelde straal (1–20 km, standaard 5) geel waar de drone op de ingestelde hoogte vrij zicht op A heeft, en donker waar niet. Daarvoor tellen terrein, aardkromming, bomen, gebouwen en masten mee (hele cirkel uit OSM). Hoogte of antenne veranderen rekent de cirkel direct opnieuw. Uit te zetten met "Dekkingscirkel rond A tonen".
 
 Het resultaat onderin toont:
 - **oordeel:** vrij zicht, Fresnelzone beperkt, of geblokkeerd door terrein/bomen/een gebouw/een hoogspanningsmast enz., met afstand en hoeveel het boven de zichtlijn uitsteekt;
