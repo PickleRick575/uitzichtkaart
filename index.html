@@ -139,6 +139,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
     <span><b style="background:#ffd028"></b><span id="lg-vis">zichtbaar</span></span>
     <span><b style="background:#1b2a2a99"></b>niet zichtbaar</span>
     <span><b style="background:#1f7a4699"></b>bos</span>
+    <span><b style="background:#8c2828cc"></b>gebouw, mast</span>
     <span><b style="border:2px dashed #12804a;background:none"></b>gemeten boomhoogte</span>
   </div>
   <details class="fold" id="inst">
@@ -148,7 +149,8 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
     <label class="sl"><span>Hoogte van het doel boven de grond</span><output id="o-tgt"></output><input type="range" id="tgt" min="0" max="150" step="1"><span class="chips" data-for="tgt"><button type="button" data-v="0">Grond</button><button type="button" data-v="2">Persoon</button><button type="button" data-v="8">Huis</button><button type="button" data-v="30">Kerktoren</button><button type="button" data-v="60">Mast</button></span></label>
     <label class="sl"><span>Boomhoogte OSM-bos <small class="mute">(waar geen gemeten hoogte is)</small></span><output id="o-tree"></output><input type="range" id="tree" min="0" max="45" step="1"></label>
     <label class="ck"><input type="checkbox" id="useTrees"> Bos blokkeert het zicht</label>
-    <label class="ck"><input type="checkbox" id="showForest"> Bos tonen op de kaart</label>
+    <label class="ck"><input type="checkbox" id="useObs"> Gebouwen, masten en torens blokkeren het zicht (OSM)</label>
+    <label class="ck"><input type="checkbox" id="showForest"> Bos en obstakels tonen op de kaart</label>
     <label class="ck"><input type="checkbox" id="terrain"> 3D-reliëf</label>
     <label class="ck"><input type="checkbox" id="grid"> MGRS-raster en kaartvierkanten</label>
     <div class="row" style="margin:6px 0"><span>Ondergrond</span>
@@ -164,7 +166,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 <script>
 {
 const $ = s => document.querySelector(s);
-const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, antA:10, dH:120, dRef:'agl', dUnit:'ft', freq:0};
+const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, useObs:true, antA:10, dH:120, dRef:'agl', dUnit:'ft', freq:0};
 try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
 const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
@@ -276,30 +278,38 @@ async function buildGrid(lng, lat, Rm) {
     for (let gy = gy0; gy < gy1; gy++) for (let gx = gx0; gx < gx1; gx++) dem[(gy - y0) * w + gx - x0] = a[(gy - ty * 512) * 512 + gx - tx * 512];
     progress(++done / jobs.length, `Hoogtedata laden (${done}/${jobs.length} tegels)`);
   }));
-  return {z, mpp, x0, y0, w, h, dem, ox:cx - x0, oy:cy - y0, R:Rm, tree:new Uint8Array(w * h), chm:new Uint8Array(w * h), cov:new Uint8Array(w * h), chmFrac:0,
+  return {z, mpp, x0, y0, w, h, dem, ox:cx - x0, oy:cy - y0, R:Rm, tree:new Uint8Array(w * h), chm:new Uint8Array(w * h), obs:new Uint8Array(w * h), obsK:new Uint8Array(w * h), nB:0, nP:0, cov:new Uint8Array(w * h), chmFrac:0,
     srcRes:CIRC * cl / (512 * 2**src),
     bbox:[y2lat(y0 + h, z), x2lon(x0, z), y2lat(y0, z), x2lon(x0 + w, z)]};
 }
 
-/* ---------- bos uit OpenStreetMap ---------- */
-let osmCache = null; // {bbox, polys}
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+/* ---------- bos en obstakels uit OpenStreetMap ---------- */
+let osmCache = null; // {bbox, data}
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OVERPASS_CH = 'https://overpass.osm.ch/api/interpreter'; // snelle server met alleen Zwitserland
 async function forest(bb) {
-  if (osmCache && osmCache.bbox[0] <= bb[0] && osmCache.bbox[1] <= bb[1] && osmCache.bbox[2] >= bb[2] && osmCache.bbox[3] >= bb[3]) return osmCache.polys;
+  if (osmCache && osmCache.bbox[0] <= bb[0] && osmCache.bbox[1] <= bb[1] && osmCache.bbox[2] >= bb[2] && osmCache.bbox[3] >= bb[3]) return osmCache.data;
   const b = bb.map(v => v.toFixed(5)).join(',');
-  const q = `[out:json][timeout:40];(way["landuse"="forest"](${b});way["natural"="wood"](${b});relation["landuse"="forest"](${b});relation["natural"="wood"](${b}););out geom;`;
+  // bos plus obstakels: gebouwen, hoogspannings- en zendmasten, torens, schoorstenen, windturbines, kabelbaanmasten
+  const q = `[out:json][timeout:60];(way["landuse"="forest"](${b});way["natural"="wood"](${b});relation["landuse"="forest"](${b});relation["natural"="wood"](${b});`
+    + `way["building"](${b});way["man_made"~"^(tower|chimney|water_tower|silo)$"](${b});`
+    + `node["power"~"^(tower|pole)$"](${b});node["man_made"~"^(mast|tower|chimney|water_tower|communications_tower)$"](${b});`
+    + `node["generator:source"="wind"](${b});node["aerialway"="pylon"](${b}););out geom;`;
   let err;
-  for (const url of [...OVERPASS, OVERPASS[0]]) { // na een rondje nog één keer de hoofdserver
+  const ch = bb[0] > 45.8 && bb[2] < 47.81 && bb[1] > 5.95 && bb[3] < 10.5; // gebied valt binnen Zwitserland
+  for (const url of [...(ch ? [OVERPASS_CH] : []), ...OVERPASS, OVERPASS[0]]) { // na een rondje nog één keer de hoofdserver
     if (err) await new Promise(r => setTimeout(r, 2500));
     try {
-      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 45000);
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 65000);
       const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
       clearTimeout(t);
       if (!r.ok) throw new Error('Overpass ' + r.status);
       const js = await r.json(); // een storingspagina is XML en faalt hier
-      const polys = parseOSM(js);
-      osmCache = {bbox:bb, polys};
-      return polys;
+      if (/error/i.test(js.remark || '')) throw new Error(js.remark); // bijvoorbeeld een time-out op de server
+      if (url === OVERPASS_CH && !(js.elements || []).length) throw new Error('buiten Zwitserland'); // dan een wereldwijde server
+      const data = parseOSM(js);
+      osmCache = {bbox:bb, data};
+      return data;
     } catch (e) { err = e; }
   }
   throw err;
@@ -319,16 +329,67 @@ function stitch(segs) {
   }
   return rings;
 }
+// Obstakelhoogte: de tag height als die er is, anders een gangbare waarde per soort.
+const num = v => { const m = String(v || '').replace(',', '.').match(/\d+(\.\d+)?/); return m ? parseFloat(m[0]) * (/ft|'/.test(v) ? 0.3048 : 1) : NaN; };
+const KIND = ['', 'gebouw', 'hoogspanningsmast', 'paal', 'zendmast', 'toren', 'schoorsteen', 'watertoren', 'windturbine', 'kabelbaanmast', 'silo'];
+function bldH(t) {
+  let h = num(t.height);
+  if (!(h > 0) && num(t['building:levels']) > 0) h = num(t['building:levels']) * 3 + 2;
+  if (!(h > 0)) h = {church:20, cathedral:30, chapel:10, industrial:10, warehouse:10, commercial:12, office:15, apartments:15, hotel:15, hospital:15,
+    retail:8, hangar:12, garage:3, garages:3, shed:3, carport:3, hut:4, cabin:5, barn:8, farm_auxiliary:7, roof:4}[t.building] || 8;
+  return h;
+}
+function objH(t) {
+  const h = num(t.height);
+  let k, d;
+  if (t['generator:source'] === 'wind') return {k:8, h:h > 0 ? h + (num(t['rotor:diameter']) / 2 || 0) : 150};
+  if (t.power === 'tower') { k = 2; d = 35; } else if (t.power === 'pole') { k = 3; d = 12; }
+  else if (t.man_made === 'mast') { k = 4; d = 40; } else if (t.man_made === 'communications_tower') { k = 4; d = 120; }
+  else if (t.man_made === 'tower') { k = 5; d = t['tower:type'] === 'communication' ? 60 : 25; }
+  else if (t.man_made === 'chimney') { k = 6; d = 40; } else if (t.man_made === 'water_tower') { k = 7; d = 25; }
+  else if (t.man_made === 'silo') { k = 10; d = 20; } else if (t.aerialway === 'pylon') { k = 9; d = 15; } else return null;
+  return {k, h:h > 0 ? h : d};
+}
 function parseOSM(js) {
-  const polys = [], pts = g => g.map(p => [p.lon, p.lat]);
+  const polys = [], bld = [], obj = [], pts = g => g.map(p => [p.lon, p.lat]);
   for (const e of js.elements || []) {
+    const t = e.tags || {};
+    if (e.type === 'node') { const o = objH(t); if (o) obj.push({lon:e.lon, lat:e.lat, ...o}); continue; }
+    if (e.type === 'way' && (t.building || t.man_made) && !(t.landuse || t.natural)) {
+      if (e.geometry && e.geometry.length > 2) {
+        const o = t.man_made && objH(t);
+        bld.push({ring:pts(e.geometry), h:o ? o.h : bldH(t), k:o ? o.k : 1});
+      }
+      continue;
+    }
     if (e.type === 'way' && e.geometry && e.geometry.length > 2) polys.push([pts(e.geometry)]);
     else if (e.type === 'relation' && e.members) {
       const rings = stitch(e.members.filter(m => m.type === 'way' && m.geometry && m.geometry.length > 1).map(m => pts(m.geometry)));
       if (rings.length) polys.push(rings);
     }
   }
-  return polys;
+  return {forest:polys, bld, obj};
+}
+function rasterObs(g, o) {
+  g.obs.fill(0); g.obsK.fill(0); g.nB = o.bld.length; g.nP = 0;
+  const cv = document.createElement('canvas'); cv.width = g.w; cv.height = g.h;
+  const c = cv.getContext('2d', {willReadFrequently:true});
+  c.imageSmoothingEnabled = false;
+  for (const b of o.bld) { // hoogte in rood, soort in groen
+    c.fillStyle = `rgb(${Math.min(255, Math.round(b.h))},${b.k},0)`;
+    c.beginPath();
+    b.ring.forEach(([lo, la], i) => { const x = lon2x(lo, g.z) - g.x0, y = lat2y(la, g.z) - g.y0; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.fill();
+  }
+  const d = c.getImageData(0, 0, g.w, g.h).data;
+  for (let i = 0; i < g.obs.length; i++) if (d[i * 4 + 3] > 64) { const k = d[i * 4 + 1]; g.obs[i] = d[i * 4]; g.obsK[i] = k >= 1 && k < KIND.length ? k : 1; }
+  for (const p of o.obj) { // masten en torens: één rastercel
+    const x = Math.floor(lon2x(p.lon, g.z) - g.x0), y = Math.floor(lat2y(p.lat, g.z) - g.y0);
+    if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
+    const i = y * g.w + x, h = Math.min(255, Math.round(p.h));
+    if (h > g.obs[i]) { g.obs[i] = h; g.obsK[i] = p.k; }
+    g.nP++;
+  }
 }
 function rasterForest(g, polys) {
   const cv = document.createElement('canvas'); cv.width = g.w; cv.height = g.h;
@@ -346,8 +407,8 @@ function rasterForest(g, polys) {
 /* ---------- zichtlijnanalyse (radiale sweep) ---------- */
 // Elke straal vanaf het bronpunt houdt de steilste helling tot nu toe bij (terrein + bomen).
 // Een cel is zichtbaar als de lijn naar (grond + hoogte) daar niet onder ligt.
-function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null) {
-  const {w, h, dem, tree, chm, cov, mpp, ox, oy} = g;
+function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null, obsOn = false) {
+  const {w, h, dem, tree, chm, cov, obs, mpp, ox, oy} = g;
   const bil = (x, y) => {
     const u = Math.min(Math.max(x - 0.5, 0), w - 1.001), v = Math.min(Math.max(y - 0.5, 0), h - 1.001);
     const i = u | 0, j = v | 0, fu = u - i, fv = v - j, p = j * w + i;
@@ -370,7 +431,8 @@ function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null) {
         vis[idx] = (zt - z0) / d >= maxS && zt >= gr ? 2 : 1;
       }
       const th = !trees || t < 1.5 ? 0 : cov[idx] ? chm[idx] : tree[idx] ? tH : 0; // gemeten boomhoogte, anders OSM-bos
-      const s = (gr + th - z0) / d;
+      const ob = obsOn && t >= 1.5 ? obs[idx] : 0; // gebouw of mast
+      const s = (gr + (ob > th ? ob : th) - z0) / d;
       if (s > maxS) maxS = s;
     }
   }
@@ -419,7 +481,7 @@ function setLayer(id, fill) {
 }
 function drawForest() {
   if (!G) return;
-  if (S.showForest) setLayer('bos', i => G.cov[i] ? (G.chm[i] > 2 ? [18, 110, 60, Math.min(220, 60 + G.chm[i] * 6)] : null) : G.tree[i] ? [31, 122, 70, 170] : null);
+  if (S.showForest) setLayer('bos', i => S.useObs && G.obs[i] ? [140, 40, 40, 215] : G.cov[i] ? (G.chm[i] > 2 ? [18, 110, 60, Math.min(220, 60 + G.chm[i] * 6)] : null) : G.tree[i] ? [31, 122, 70, 170] : null);
   else if (map.getLayer('bos')) map.setLayoutProperty('bos', 'visibility', 'none');
 }
 function ring(lng, lat, Rm) {
@@ -623,8 +685,9 @@ function linkProfile(g) {
     const t = i / n, x = g.ox + (bx - g.ox) * t, y = g.oy + (by - g.oy) * t, idx = (y | 0) * g.w + (x | 0), d = t * D;
     const bulge = d * (D - d) / (2 * Re);
     const near = Math.min(d, D - d) < Math.max(1.5 * g.mpp, 10); // eigen cel van een antenne telt niet als obstakel
-    const th = !S.useTrees || near ? 0 : g.cov[idx] ? g.chm[idx] : g.tree[idx] && g.forestOK ? S.tree : 0;
-    P.push({d, z:demAt(g, x, y) + bulge, th});
+    const tr = !S.useTrees || near ? 0 : g.cov[idx] ? g.chm[idx] : g.tree[idx] && g.forestOK ? S.tree : 0;
+    const ob = !S.useObs || near || !g.forestOK ? 0 : g.obs[idx];
+    P.push({d, z:demAt(g, x, y) + bulge, th:Math.max(tr, ob), tr, ob, k:ob > tr ? g.obsK[idx] : 0});
   }
   return {P, D};
 }
@@ -643,7 +706,7 @@ function linkUpdate() {
     const t = p.d / D;
     if (t <= 0 || t >= 1) continue;
     const top = p.z + p.th, los = zA + (zB - zA) * t, c = los - top;
-    if (c < worst.c) worst = {c, p, by:p.th > 0 && los < p.z + p.th && los >= p.z ? 'bomen' : 'terrein'};
+    if (c < worst.c) worst = {c, p, by:p.th > 0 && los >= p.z ? (p.k ? (p.k === 1 ? 'een gebouw' : 'een ' + KIND[p.k]) + ` (${fmt(p.ob)} m)` : `bomen (${fmt(p.tr)} m)`) : 'terrein'};
     const cf = c - 0.6 * fres(p.d);
     if (cf < worstF.c) worstF = {c:cf, p};
     // benodigde antennehoogte als de andere antenne blijft staan (met 60% Fresnel als er een frequentie is)
@@ -669,6 +732,8 @@ function linkUpdate() {
     + row('Minimale vlieghoogte', needB_(needB))
     + row('Nodig bij A', needA_(needA))
     + (f ? row('Vrije-ruimteverlies', `${fmt(fspl, 1)} dB`) : '')
+    + row('Meegeteld', ['terrein', S.useTrees ? (G.chmFrac >= 0.999 ? 'gemeten bomen' : G.forestOK ? (G.chmFrac > 0 ? 'gemeten bomen + OSM-bos' : 'OSM-bos') : '<b>bos niet geladen</b>') : '',
+      S.useObs ? (G.forestOK ? 'gebouwen, masten, torens (OSM)' : '<b>gebouwen en masten niet geladen</b>') : ''].filter(Boolean).join(', '))
     + row('Drone B in MGRS', toMGRS(linkB[0], linkB[1]))
     + '</dl>';
   // lijn op de kaart
@@ -688,14 +753,21 @@ function drawProfile(P, D, zA, zB, fres, worst, clear) {
   hi = Math.max(hi, zA, zB); lo -= (hi - lo) * 0.08 + 5; hi += (hi - lo) * 0.08 + 5;
   const X = d => pl + d / D * (W - pl - pr), Y = z => pt0 + (hi - z) / (hi - lo) * (H - pt0 - pb);
   const step = Math.max(1, Math.floor(P.length / (W * 1.5)));
-  const pts = P.filter((_, i) => i % step === 0 || i === P.length - 1);
+  const pts = []; // per groep het hoogste obstakel bewaren, anders vallen smalle masten weg
+  for (let i = 0; i < P.length; i += step) {
+    const q = {...P[i]};
+    for (let j = i + 1; j < Math.min(i + step, P.length); j++) { q.tr = Math.max(q.tr, P[j].tr); q.ob = Math.max(q.ob, P[j].ob); }
+    pts.push(q);
+  }
+  if (pts[pts.length - 1].d !== P[P.length - 1].d) pts.push(P[P.length - 1]);
   const ground = `M${X(0)},${H - pb} ` + pts.map(p => `L${X(p.d).toFixed(1)},${Y(p.z).toFixed(1)}`).join(' ') + ` L${X(D)},${H - pb} Z`;
-  const trees = `M${X(0)},${Y(pts[0].z)} ` + pts.map(p => `L${X(p.d).toFixed(1)},${Y(p.z + p.th).toFixed(1)}`).join(' ')
+  const band = key => `M${X(0)},${Y(pts[0].z)} ` + pts.map(p => `L${X(p.d).toFixed(1)},${Y(p.z + p[key]).toFixed(1)}`).join(' ')
     + ' ' + pts.slice().reverse().map(p => `L${X(p.d).toFixed(1)},${Y(p.z).toFixed(1)}`).join(' ') + ' Z';
+  const trees = band('tr'), obsP = band('ob');
   const fz = S.freq ? 'M' + pts.map(p => { const t = p.d / D; return `${X(p.d).toFixed(1)},${Y(zA + (zB - zA) * t - 0.6 * fres(p.d)).toFixed(1)}`; }).join(' L') : '';
   const col = clear ? '#12804a' : '#c81e3a';
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  svg.innerHTML = `<path d="${ground}" fill="#b8a585"/><path d="${trees}" fill="#2f7d4a"/>`
+  svg.innerHTML = `<path d="${ground}" fill="#b8a585"/><path d="${trees}" fill="#2f7d4a"/><path d="${obsP}" fill="#8c2828"/>`
     + (fz ? `<path d="${fz}" fill="none" stroke="#b45309" stroke-width="1.2" stroke-dasharray="4 3"/>` : '')
     + `<line x1="${X(0)}" y1="${Y(P[0].z)}" x2="${X(0)}" y2="${Y(zA)}" stroke="#7c3aed" stroke-width="2"/>`
     + `<line x1="${X(D)}" y1="${Y(P[P.length - 1].z)}" x2="${X(D)}" y2="${Y(zB)}" stroke="#7c3aed" stroke-width="2"/>`
@@ -748,10 +820,10 @@ async function run() {
     await loadChm(g);
     if (id !== runId) return;
     G = g; busy = false;
-    if ((S.useTrees || S.showForest) && g.chmFrac < 0.999) {
-      g.forestOK = null; // wordt opgehaald: eerst een kaart zonder bos laten zien
+    if (((S.useTrees || S.showForest) && g.chmFrac < 0.999) || S.useObs) {
+      g.forestOK = null; // wordt opgehaald: eerst een kaart zonder bos en obstakels laten zien
       compute();
-      try { rasterForest(g, await forest(g.bbox)); g.forestOK = true; }
+      try { const o = await forest(g.bbox); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
       catch { g.forestOK = false; }
       if (id !== runId) return;
     }
@@ -766,17 +838,19 @@ function compute() {
   if (!G) return;
   const t0 = performance.now();
   const doel = S.mode === 'doel', link = S.mode === 'link';
-  VIS = link ? viewshed(G, S.antA, S.dRef === 'agl' ? S.dH : 0, S.useTrees, !!G.forestOK, S.dRef === 'amsl' ? S.dH : null)
-    : viewshed(G, doel ? S.tgt : S.eye, doel ? S.eye : S.tgt, S.useTrees, !!G.forestOK);
+  const obsOn = S.useObs && !!G.forestOK;
+  VIS = link ? viewshed(G, S.antA, S.dRef === 'agl' ? S.dH : 0, S.useTrees, !!G.forestOK, S.dRef === 'amsl' ? S.dH : null, obsOn)
+    : viewshed(G, doel ? S.tgt : S.eye, doel ? S.eye : S.tgt, S.useTrees, !!G.forestOK, null, obsOn);
   let v = 0, all = 0;
   for (const x of VIS) { if (x) all++; if (x === 2) v++; }
   setLayer('vs', i => VIS[i] === 2 ? [255, 208, 40, 165] : VIS[i] === 1 ? [20, 34, 34, 95] : null);
   const pct = Math.round(v / all * 100), h0 = G.dem[(G.oy | 0) * G.w + (G.ox | 0)];
   $('#big').textContent = link ? `Drone op ${hFmt(S.dH)} ${S.dRef.toUpperCase()} heeft zicht op A boven ${pct}% van het gebied` : doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
+  const obsTxt = !S.useObs ? 'zonder gebouwen en masten' : G.forestOK ? `${fmt(G.nB)} gebouwen en ${fmt(G.nP)} masten/torens (OSM)` : G.forestOK === null ? 'gebouwen en masten worden opgehaald…' : 'gebouwen en masten (OSM) nu niet bereikbaar: niet meegeteld';
   const cf = G.chmFrac, osmTxt = G.forestOK ? `OSM-bos ${S.tree} m hoog` : G.forestOK === null ? 'OSM-bos wordt nog opgehaald…' : G.forestOK === false ? 'OSM-bos nu niet bereikbaar, daar zonder bos' : '';
   const bos = !S.useTrees ? 'zonder bos' : cf >= 0.999 ? 'gemeten boomhoogtes (Meta, ~1 m)' : cf > 0 ? `gemeten boomhoogtes voor ${Math.round(cf * 100)}%, elders ${osmTxt}` : osmTxt || 'zonder bos';
   $('#chmhint').hidden = cf >= 0.99;
-  progress(null, `${link ? 'Antenne A' : doel ? 'Doel' : 'Standplaats'} op ${fmt(h0)} m · straal ${S.R} km · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (data ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m) · ${bos} · ${fmt(performance.now() - t0)} ms`);
+  progress(null, `${link ? 'Antenne A' : doel ? 'Doel' : 'Standplaats'} op ${fmt(h0)} m · straal ${S.R} km · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (data ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m) · ${bos} · ${obsTxt} · ${fmt(performance.now() - t0)} ms`);
   linkUpdate();
 }
 
@@ -819,7 +893,7 @@ map.on('mousemove', e => {
   const ix = Math.floor(lon2x(e.lngLat.lng, G.z) - G.x0), iy = Math.floor(lat2y(e.lngLat.lat, G.z) - G.y0);
   if (ix < 0 || iy < 0 || ix >= G.w || iy >= G.h || !VIS[iy * G.w + ix]) return (r.style.display = 'none');
   const d = Math.hypot(ix - G.ox, iy - G.oy) * G.mpp / 1000;
-  r.textContent = `${toMGRS(e.lngLat.lng, e.lngLat.lat, 4)} · ${fmt(G.dem[iy * G.w + ix])} m · ${fmt(d, 1)} km · ${VIS[iy * G.w + ix] === 2 ? 'zichtbaar' : 'niet zichtbaar'}${G.cov[iy * G.w + ix] ? (G.chm[iy * G.w + ix] > 2 ? ` · boom ${G.chm[iy * G.w + ix]} m` : ' · geen bomen') : G.tree[iy * G.w + ix] ? ' · bos (OSM)' : ''}`;
+  r.textContent = `${toMGRS(e.lngLat.lng, e.lngLat.lat, 4)} · ${fmt(G.dem[iy * G.w + ix])} m · ${fmt(d, 1)} km · ${VIS[iy * G.w + ix] === 2 ? 'zichtbaar' : 'niet zichtbaar'}${G.cov[iy * G.w + ix] ? (G.chm[iy * G.w + ix] > 2 ? ` · boom ${G.chm[iy * G.w + ix]} m` : ' · geen bomen') : G.tree[iy * G.w + ix] ? ' · bos (OSM)' : ''}${G.obs[iy * G.w + ix] ? ` · ${KIND[G.obsK[iy * G.w + ix]] || 'obstakel'} ${G.obs[iy * G.w + ix]} m` : ''}`;
   r.style.display = 'block';
 });
 map.getCanvas().addEventListener('mouseleave', () => $('#read').style.display = 'none');
@@ -877,7 +951,7 @@ for (const box of document.querySelectorAll('.chips[data-for]')) box.onclick = e
   save(); chips(); if (G && !busy) compute();
 };
 chips();
-for (const k of ['useTrees', 'showForest', 'terrain', 'grid']) {
+for (const k of ['useTrees', 'useObs', 'showForest', 'terrain', 'grid']) {
   const c = $('#' + k); c.checked = S[k];
   c.onchange = async () => {
     S[k] = c.checked; save();
