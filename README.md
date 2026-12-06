@@ -4,6 +4,8 @@ Webapp die laat zien of er vrije zichtlijn is van een grondstation (A) naar een 
 
 (Voorheen "Uitzichtkaart", met zichtkaarten voor doel en standplaats. Die zijn eruit gehaald; alleen de verbinding A → drone en de dekkingscirkel rond A zijn gebleven.)
 
+**Online:** https://picklerick575.github.io/uitzichtkaart/ (GitHub Pages). Op de iPhone: open in Safari, dan Deel → Zet op beginscherm.
+
 ## Starten
 
 ```powershell
