@@ -17,7 +17,8 @@ Dat start `python -m http.server` op poort 8765 en opent http://localhost:8765/.
 - **Bos:** OpenStreetMap (`landuse=forest`, `natural=wood`) via de Overpass API, met één instelbare boomhoogte.
 - **Ondergrond:** OpenTopoMap, Esri World Imagery (luchtfoto), OpenStreetMap.
 - **Zoeken:** Nominatim (OpenStreetMap). Coördinaten in MGRS (bv. `32T MS 20444 54204`) of graden (`46.5367, 7.9625`) kiezen het punt meteen.
-- **MGRS:** npm-pakket `mgrs` 2.1.0 (jsDelivr).
+- **MGRS:** npm-pakket `mgrs` 2.1.0 (jsDelivr). Het raster (100 km, 10 km, 1 km of 100 m, afhankelijk van de zoom) wordt zelf uit UTM berekend; labels met lettertypen van demotiles.maplibre.org.
+- **3D-bomen:** three.js r170 (jsDelivr) als eigen MapLibre-laag: kegelboompjes op het bosraster van de laatste berekening, alleen rond het midden van het beeld vanaf zoom 12,5.
 
 ## Hoe de berekening werkt
 
