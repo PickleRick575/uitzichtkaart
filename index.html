@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Uitzichtkaart</title>
+<meta name="theme-color" content="#17211d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Uitzicht">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE  nuchter veldwerktuig, zoals een topografische kaart met een notitieblok ernaast
+   IDEA   het kompas-en-kaartblad: kaart vult alles, één papieren kaartje met de knoppen
+   PICTURE de 3D-kaart zelf, met de zichtbaarheid als gele laag over het terrein
+   COLOUR papier #f4f2ec, inkt #17211d, signaaloranje #ff5a1f (marker), geel #ffd028 (zicht)
+   TYPE   Barlow, net als bewegwijzering; LAYOUT kaart schermvullend, paneel links of onderaan */
+:root{color-scheme:light dark;--bg:light-dark(#f4f2ec,#141a17);--ink:light-dark(#17211d,#e8ece9);--mute:light-dark(#5b665f,#9aa59e);--line:light-dark(#d9d5ca,#2c3631);--acc:#ff5a1f;--vis:#ffd028;--chip:light-dark(#e9e6dc,#1f2723)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,-apple-system,"Segoe UI",sans-serif}
+#map{position:fixed;inset:0}
+#panel{position:fixed;left:12px;top:12px;width:350px;max-height:calc(100% - 24px);overflow:auto;background:var(--bg);border-radius:14px;box-shadow:0 8px 30px #0005;padding:16px 16px 12px;z-index:2}
+h1{font-size:32px;line-height:1.05;margin:0 0 2px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:0 0 12px;font-size:15px}
+.row{display:flex;gap:8px;align-items:center}
+input[type=search]{flex:1;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:light-dark(#fff,#0f1412);color:var(--ink);min-height:44px}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer;background:var(--chip);color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#res{list-style:none;margin:6px 0 0;padding:0}
+#res li button{display:block;width:100%;text-align:left;background:none;border-radius:8px;font-weight:500;min-height:40px;padding:6px 8px;font-size:15px}
+#res li button:hover{background:var(--chip)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:14px 0 8px}
+.seg button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:8px 12px;text-align:left;line-height:1.2}
+.seg button small{font-weight:500;color:var(--mute);font-size:13px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg button[aria-pressed=true] small{color:inherit;opacity:.75}
+.hint{margin:4px 0 10px;font-size:15px}
+#status{border-top:1px solid var(--line);padding-top:10px;margin-top:4px;font-size:15px;min-height:44px}
+#bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin:6px 0 4px;display:none}
+#bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#big{font-size:24px;font-weight:700;line-height:1.1;margin:2px 0}
+.mute{color:var(--mute)}
+details{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
+summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:center}
+label.sl{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:8px 0;font-size:15px}
+label.sl output{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+label.sl input{grid-column:1/-1;width:100%;accent-color:var(--acc);height:28px}
+label.ck{display:flex;gap:8px;align-items:center;min-height:36px;font-size:15px}
+label.ck input{width:20px;height:20px;accent-color:var(--acc)}
+select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px solid var(--line);background:light-dark(#fff,#0f1412);color:var(--ink);padding:0 8px}
+.leg{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin-top:8px}
+.leg span{display:inline-flex;align-items:center;gap:6px}
+.leg b{width:16px;height:12px;border-radius:3px;display:inline-block}
+.src{font-size:13px;color:var(--mute);margin:10px 0 0}
+.src a{color:inherit}
+#read{position:fixed;right:12px;bottom:36px;z-index:2;background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 10px;font-size:14px;box-shadow:0 4px 14px #0004;display:none;font-variant-numeric:tabular-nums}
+.pin{width:22px;height:22px;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 2px 8px #0008}
+.pin.stand{background:#17211d}
+#tog{display:none}
+@media (max-width:700px){
+  #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:55%;border-radius:16px 16px 0 0;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  #panel.dicht .fold{display:none}
+  #tog{display:block;margin:0 auto 6px;width:56px;min-height:20px;padding:0;background:none}
+  #tog::before{content:"";display:block;width:40px;height:5px;border-radius:3px;background:var(--line);margin:auto}
+  h1{font-size:24px}
+  #read{bottom:auto;top:calc(10px + env(safe-area-inset-top));left:10px;right:auto}
+  .maplibregl-ctrl-top-right{top:env(safe-area-inset-top)}
+}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<aside id="panel">
+  <button id="tog" aria-label="Paneel in- of uitklappen"></button>
+  <h1>Uitzichtkaart</h1>
+  <p class="sub fold">Zichtlijnen over terrein en bos</p>
+  <form id="zoek" class="row fold" role="search">
+    <input type="search" id="q" placeholder="Plaats, berg of 46.59, 7.91" aria-label="Zoek een plaats" autocomplete="off">
+    <button type="button" id="gps" title="Mijn locatie" aria-label="Mijn locatie">◎</button>
+  </form>
+  <ul id="res" class="fold"></ul>
+  <div class="seg" role="group" aria-label="Wat wil je weten?">
+    <button id="m-doel" aria-pressed="true">Doel<small>Vanwaar zie ik dit?</small></button>
+    <button id="m-stand" aria-pressed="false">Standplaats<small>Wat zie ik hiervandaan?</small></button>
+  </div>
+  <p class="hint fold" id="hint"></p>
+  <div id="status">
+    <div id="bar"><i></i></div>
+    <div id="big"></div>
+    <div id="msg" class="mute">Nog geen punt gekozen.</div>
+  </div>
+  <div class="leg fold">
+    <span><b style="background:#ffd028"></b><span id="lg-vis">zichtbaar</span></span>
+    <span><b style="background:#1b2a2a99"></b>niet zichtbaar</span>
+    <span><b style="background:#1f7a4699"></b>bos (OSM)</span>
+  </div>
+  <details class="fold" id="inst">
+    <summary>Instellingen</summary>
+    <label class="sl">Straal <output id="o-R"></output><input type="range" id="R" min="1" max="25" step="1"></label>
+    <label class="sl">Ooghoogte <output id="o-eye"></output><input type="range" id="eye" min="1" max="30" step="0.1"></label>
+    <label class="sl"><span>Hoogte van het doel boven de grond</span><output id="o-tgt"></output><input type="range" id="tgt" min="0" max="150" step="1"></label>
+    <label class="sl">Boomhoogte <output id="o-tree"></output><input type="range" id="tree" min="0" max="45" step="1"></label>
+    <label class="ck"><input type="checkbox" id="useTrees"> Bos blokkeert het zicht</label>
+    <label class="ck"><input type="checkbox" id="showForest"> Bos tonen op de kaart</label>
+    <label class="ck"><input type="checkbox" id="terrain"> 3D-reliëf</label>
+    <div class="row" style="margin:6px 0"><span>Ondergrond</span>
+      <select id="base"><option value="topo">Topografisch</option><option value="foto">Luchtfoto</option><option value="osm">OpenStreetMap</option></select>
+    </div>
+  </details>
+  <p class="src fold">Hoogte: <a href="https://mapterhorn.com" target="_blank" rel="noopener">Mapterhorn</a> (Copernicus GLO-30, plus lidar waar beschikbaar), bos: OpenStreetMap via Overpass. Aardkromming en straalbreking zijn meegerekend. Een model, geen garantie.</p>
+</aside>
+<div id="read"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo'};
+try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
+const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
+const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
+
+/* ---------- kaart ---------- */
+const BASES = {
+  topo: {tiles:['a','b','c'].map(s => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`), max:17, attr:'Kaart © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA), © OpenStreetMap-bijdragers'},
+  foto: {tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], max:19, attr:'Luchtfoto © Esri, Maxar, Earthstar Geographics'},
+  osm:  {tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], max:19, attr:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers'}
+};
+// Mapterhorn: open hoogtetegels (Terrarium-codering, 512 px). Wereldwijd tot zoom 12 (Copernicus GLO-30),
+// in veel Europese landen veel fijner uit nationale lidar (Zwitserland tot zoom 17).
+const MT_URL = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp', MT_MIN = 12;
+const style = {version:8, sources:{}, layers:[]};
+for (const k in BASES) {
+  style.sources['b_'+k] = {type:'raster', tiles:BASES[k].tiles, tileSize:256, maxzoom:BASES[k].max, attribution:BASES[k].attr};
+  style.layers.push({id:'b_'+k, type:'raster', source:'b_'+k, layout:{visibility:k === S.base ? 'visible' : 'none'}});
+}
+const demSrc = {type:'raster-dem', tiles:[MT_URL], tileSize:512, maxzoom:MT_MIN, encoding:'terrarium', attribution:'Hoogte: <a href="https://mapterhorn.com/attribution">© Mapterhorn</a>'};
+style.sources.dem = demSrc; style.sources.dem2 = {...demSrc};
+style.layers.push({id:'shade', type:'hillshade', source:'dem2', paint:{'hillshade-exaggeration':0.3, 'hillshade-shadow-color':'#22322c'}});
+if (S.terrain) style.terrain = {source:'dem', exaggeration:1};
+
+const map = new maplibregl.Map({container:'map', style, center:[7.905, 46.59], zoom:11.6, pitch:55, bearing:-25, maxPitch:80, hash:'pos', attributionControl:{compact:true}});
+map.addControl(new maplibregl.NavigationControl({visualizePitch:true}), 'top-right');
+map.addControl(new maplibregl.ScaleControl({unit:'metric'}), 'bottom-left');
+
+/* ---------- rekenhulp mercator ---------- */
+const TS = 256, CIRC = 40075016.686, RAD = Math.PI / 180;
+const lon2x = (lon, z) => (lon + 180) / 360 * TS * 2**z;
+const lat2y = (lat, z) => { const s = Math.sin(lat * RAD); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TS * 2**z; };
+const x2lon = (x, z) => x / (TS * 2**z) * 360 - 180;
+const y2lat = (y, z) => Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y / (TS * 2**z))) / RAD;
+
+/* ---------- hoogtedata ---------- */
+const mtCache = new Map();
+const tcv = document.createElement('canvas'); tcv.width = tcv.height = 512;
+const tctx = tcv.getContext('2d', {willReadFrequently:true});
+// Geeft een Float32Array(512*512) met hoogtes; .src is de zoom waar de data echt vandaan komt.
+// Bestaat de tegel niet (geen fijne data hier), dan wordt de oudertegel opgeschaald.
+function mtTile(z, x, y) {
+  const n = 2**z; x = (x % n + n) % n;
+  const key = `${z}/${x}/${y}`;
+  if (mtCache.has(key)) return mtCache.get(key);
+  const p = (async () => {
+    const r = await fetch(MT_URL.replace('{z}/{x}/{y}', key));
+    if (r.ok) {
+      const bmp = await createImageBitmap(await r.blob(), {colorSpaceConversion:'none', premultiplyAlpha:'none'});
+      tctx.drawImage(bmp, 0, 0);
+      const d = tctx.getImageData(0, 0, 512, 512).data, a = new Float32Array(512 * 512);
+      for (let i = 0; i < a.length; i++) a[i] = d[i*4] * 256 + d[i*4+1] + d[i*4+2] / 256 - 32768;
+      a.src = z;
+      return a;
+    }
+    if (r.status !== 404 || z <= MT_MIN) throw new Error(`hoogtetegel ${key} gaf ${r.status}`);
+    const par = await mtTile(z - 1, x >> 1, y >> 1), a = new Float32Array(512 * 512);
+    const ox = (x & 1) * 256, oy = (y & 1) * 256;
+    for (let j = 0; j < 512; j++) {
+      const v = Math.min(Math.max(oy + (j + 0.5) / 2 - 0.5, 0), 510.999), vj = v | 0, fv = v - vj;
+      for (let i = 0; i < 512; i++) {
+        const u = Math.min(Math.max(ox + (i + 0.5) / 2 - 0.5, 0), 510.999), ui = u | 0, fu = u - ui, q = vj * 512 + ui;
+        a[j * 512 + i] = (par[q] * (1 - fu) + par[q + 1] * fu) * (1 - fv) + (par[q + 512] * (1 - fu) + par[q + 513] * fu) * fv;
+      }
+    }
+    a.src = par.src;
+    return a;
+  })();
+  mtCache.set(key, p);
+  p.catch(() => mtCache.delete(key));
+  return p;
+}
+
+// Raster in wereldpixels op "pixelzoom" z (256-basis); een Mapterhorn-tegel op zoom z-1 beslaat 512 van die pixels.
+async function buildGrid(lng, lat, Rm) {
+  const cl = Math.cos(lat * RAD);
+  let z = 16;
+  while (z > MT_MIN + 1 && 2 * Rm / (CIRC * cl / (TS * 2**z)) > (innerWidth <= 700 ? 1800 : 2600)) z--;
+  const mpp = CIRC * cl / (TS * 2**z);
+  const cx = lon2x(lng, z), cy = lat2y(lat, z), r = Math.ceil(Rm / mpp) + 2;
+  const x0 = Math.floor(cx) - r, y0 = Math.floor(cy) - r, w = 2 * r + 1, h = w;
+  const dem = new Float32Array(w * h);
+  const tx0 = Math.floor(x0 / 512), tx1 = Math.floor((x0 + w - 1) / 512), ty0 = Math.floor(y0 / 512), ty1 = Math.floor((y0 + h - 1) / 512);
+  const jobs = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push([tx, ty]);
+  let done = 0, src = 99;
+  await Promise.all(jobs.map(async ([tx, ty]) => {
+    const a = await mtTile(z - 1, tx, ty);
+    src = Math.min(src, a.src);
+    const gx0 = Math.max(x0, tx * 512), gx1 = Math.min(x0 + w, tx * 512 + 512);
+    const gy0 = Math.max(y0, ty * 512), gy1 = Math.min(y0 + h, ty * 512 + 512);
+    for (let gy = gy0; gy < gy1; gy++) for (let gx = gx0; gx < gx1; gx++) dem[(gy - y0) * w + gx - x0] = a[(gy - ty * 512) * 512 + gx - tx * 512];
+    progress(++done / jobs.length, `Hoogtedata laden (${done}/${jobs.length} tegels)`);
+  }));
+  return {z, mpp, x0, y0, w, h, dem, ox:cx - x0, oy:cy - y0, R:Rm, tree:new Uint8Array(w * h),
+    srcRes:CIRC * cl / (512 * 2**src),
+    bbox:[y2lat(y0 + h, z), x2lon(x0, z), y2lat(y0, z), x2lon(x0 + w, z)]};
+}
+
+/* ---------- bos uit OpenStreetMap ---------- */
+let osmCache = null; // {bbox, polys}
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+async function forest(bb) {
+  if (osmCache && osmCache.bbox[0] <= bb[0] && osmCache.bbox[1] <= bb[1] && osmCache.bbox[2] >= bb[2] && osmCache.bbox[3] >= bb[3]) return osmCache.polys;
+  const b = bb.map(v => v.toFixed(5)).join(',');
+  const q = `[out:json][timeout:40];(way["landuse"="forest"](${b});way["natural"="wood"](${b});relation["landuse"="forest"](${b});relation["natural"="wood"](${b}););out geom;`;
+  let err;
+  for (const url of OVERPASS) {
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 45000);
+      const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
+      clearTimeout(t);
+      if (!r.ok) throw new Error('Overpass ' + r.status);
+      const polys = parseOSM(await r.json());
+      osmCache = {bbox:bb, polys};
+      return polys;
+    } catch (e) { err = e; }
+  }
+  throw err;
+}
+const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+function stitch(segs) {
+  const rings = []; segs = segs.slice();
+  while (segs.length) {
+    let r = segs.shift().slice();
+    while (!same(r[0], r[r.length - 1])) {
+      const i = segs.findIndex(s => same(r[r.length - 1], s[0]) || same(r[r.length - 1], s[s.length - 1]));
+      if (i < 0) break;
+      const s = segs.splice(i, 1)[0];
+      r = r.concat(same(r[r.length - 1], s[0]) ? s.slice(1) : s.slice(0, -1).reverse());
+    }
+    if (r.length > 2) rings.push(r);
+  }
+  return rings;
+}
+function parseOSM(js) {
+  const polys = [], pts = g => g.map(p => [p.lon, p.lat]);
+  for (const e of js.elements || []) {
+    if (e.type === 'way' && e.geometry && e.geometry.length > 2) polys.push([pts(e.geometry)]);
+    else if (e.type === 'relation' && e.members) {
+      const rings = stitch(e.members.filter(m => m.type === 'way' && m.geometry && m.geometry.length > 1).map(m => pts(m.geometry)));
+      if (rings.length) polys.push(rings);
+    }
+  }
+  return polys;
+}
+function rasterForest(g, polys) {
+  const cv = document.createElement('canvas'); cv.width = g.w; cv.height = g.h;
+  const c = cv.getContext('2d', {willReadFrequently:true});
+  c.fillStyle = '#fff';
+  for (const rings of polys) {
+    c.beginPath();
+    for (const ring of rings) ring.forEach(([lo, la], i) => { const x = lon2x(lo, g.z) - g.x0, y = lat2y(la, g.z) - g.y0; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.fill('evenodd');
+  }
+  const d = c.getImageData(0, 0, g.w, g.h).data;
+  for (let i = 0; i < g.tree.length; i++) g.tree[i] = d[i*4 + 3] > 127 ? 1 : 0;
+}
+
+/* ---------- zichtlijnanalyse (radiale sweep) ---------- */
+// Elke straal vanaf het bronpunt houdt de steilste helling tot nu toe bij (terrein + bomen).
+// Een cel is zichtbaar als de lijn naar (grond + hoogte) daar niet onder ligt.
+function viewshed(g, hSrc, hCell, trees) {
+  const {w, h, dem, tree, mpp, ox, oy} = g;
+  const bil = (x, y) => {
+    const u = Math.min(Math.max(x - 0.5, 0), w - 1.001), v = Math.min(Math.max(y - 0.5, 0), h - 1.001);
+    const i = u | 0, j = v | 0, fu = u - i, fv = v - j, p = j * w + i;
+    return (dem[p] * (1 - fu) + dem[p + 1] * fu) * (1 - fv) + (dem[p + w] * (1 - fu) + dem[p + w + 1] * fu) * fv;
+  };
+  const vis = new Uint8Array(w * h); // 0 buiten bereik, 1 verborgen, 2 zichtbaar
+  const rpx = g.R / mpp, k = (1 - 0.13) / (2 * 6371000);
+  const z0 = bil(ox, oy) + hSrc;
+  const n = Math.ceil(2 * Math.PI * rpx * 1.5);
+  const tH = trees ? S.tree : 0;
+  for (let a = 0; a < n; a++) {
+    const ang = a / n * 2 * Math.PI, dx = Math.cos(ang), dy = Math.sin(ang);
+    let maxS = -Infinity;
+    for (let t = 0.5; t <= rpx; t += 0.5) {
+      const x = ox + dx * t, y = oy + dy * t, ix = x | 0, iy = y | 0;
+      if (ix < 0 || iy < 0 || ix >= w || iy >= h) break;
+      const idx = iy * w + ix, d = t * mpp, gr = bil(x, y) - d * d * k;
+      if (vis[idx] !== 2) vis[idx] = (gr + hCell - z0) / d >= maxS ? 2 : 1;
+      const s = (gr + (t >= 1.5 && tree[idx] ? tH : 0) - z0) / d;
+      if (s > maxS) maxS = s;
+    }
+  }
+  vis[(oy | 0) * w + (ox | 0)] = 2;
+  return vis;
+}
+
+/* ---------- lagen ---------- */
+let G = null, VIS = null, pt = null, busy = false, marker = null, readyOk, runId = 0;
+const ready = new Promise(r => readyOk = r);
+// De overlays worden als eigen kaarttegels geserveerd (protocol uzk://). Een image-source
+// wordt op 3D-terrein niet altijd volledig getekend; tegels wel.
+const LAY = {vs:null, bos:null}; // per laag: RGBA-buffer op het analyseraster
+let ver = 0;
+const tcan = new OffscreenCanvas(256, 256), tc2 = tcan.getContext('2d');
+maplibregl.addProtocol('uzk', async p => {
+  const [, id, z, x, y] = p.url.match(/^uzk:\/\/(\w+)\/(\d+)\/(\d+)\/(\d+)/).map((v, i) => i > 1 ? +v : v);
+  const L = LAY[id], buf = L && L.buf, g = L && L.g, im = new ImageData(256, 256);
+  if (buf && g) {
+    const s = 2**(g.z - z), d = im.data;
+    for (let py = 0; py < 256; py++) {
+      const gy = Math.floor((y * 256 + py + 0.5) * s) - g.y0;
+      if (gy < 0 || gy >= g.h) continue;
+      for (let px = 0; px < 256; px++) {
+        const gx = Math.floor((x * 256 + px + 0.5) * s) - g.x0;
+        if (gx < 0 || gx >= g.w) continue;
+        const i = (gy * g.w + gx) * 4, o = (py * 256 + px) * 4;
+        d[o] = buf[i]; d[o+1] = buf[i+1]; d[o+2] = buf[i+2]; d[o+3] = buf[i+3];
+      }
+    }
+  }
+  tc2.putImageData(im, 0, 0);
+  return {data:await (await tcan.convertToBlob({type:'image/png'})).arrayBuffer()};
+});
+function setLayer(id, fill) {
+  const g = G, buf = new Uint8ClampedArray(g.w * g.h * 4);
+  for (let i = 0; i < g.w * g.h; i++) { const c = fill(i); if (c) buf.set(c, i * 4); }
+  LAY[id] = {g, buf}; ver++;
+  const bounds = [x2lon(g.x0, g.z), y2lat(g.y0 + g.h, g.z), x2lon(g.x0 + g.w, g.z), y2lat(g.y0, g.z)];
+  if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource(id)) map.removeSource(id);
+  map.addSource(id, {type:'raster', tiles:[`uzk://${id}/{z}/{x}/{y}?v=${ver}`], tileSize:256, bounds, maxzoom:Math.max(g.z, 1)});
+  const before = id === 'bos' && map.getLayer('vs') ? 'vs' : map.getLayer('ring') ? 'ring' : undefined;
+  map.addLayer({id, type:'raster', source:id, layout:{visibility:id === 'bos' && !S.showForest ? 'none' : 'visible'}, paint:{'raster-fade-duration':0, 'raster-resampling':'nearest'}}, before);
+}
+function drawForest() {
+  if (!G) return;
+  if (S.showForest) setLayer('bos', i => G.tree[i] ? [31, 122, 70, 170] : null);
+  else if (map.getLayer('bos')) map.setLayoutProperty('bos', 'visibility', 'none');
+}
+function ring(lng, lat, Rm) {
+  const c = [], cl = Math.cos(lat * RAD);
+  for (let i = 0; i <= 96; i++) { const a = i / 96 * 2 * Math.PI; c.push([lng + Rm * Math.cos(a) / (111320 * cl), lat + Rm * Math.sin(a) / 110574]); }
+  const data = {type:'Feature', geometry:{type:'LineString', coordinates:c}};
+  if (map.getSource('ring')) map.getSource('ring').setData(data);
+  else {
+    map.addSource('ring', {type:'geojson', data});
+    map.addLayer({id:'ring', type:'line', source:'ring', paint:{'line-color':'#ff5a1f', 'line-width':2, 'line-dasharray':[2, 2]}});
+  }
+}
+
+/* ---------- status ---------- */
+function progress(f, text) {
+  $('#bar').style.display = f == null ? 'none' : 'block';
+  if (f != null) $('#bar i').style.width = Math.round(f * 100) + '%';
+  if (text != null) $('#msg').textContent = text;
+}
+function hint() {
+  $('#hint').textContent = S.mode === 'doel'
+    ? 'Tik op de kaart op wat je wilt zien: een top, een meer, een gebouw. Geel wordt dan de plekken van waaruit dat doel te zien is.'
+    : 'Tik op de kaart op je standplaats. Geel wordt dan alles wat je vanaf daar kunt zien.';
+  $('#lg-vis').textContent = S.mode === 'doel' ? 'doel zichtbaar vanaf hier' : 'zichtbaar vanaf standplaats';
+}
+
+/* ---------- berekenen ---------- */
+async function run() {
+  if (!pt) return;
+  const id = ++runId;
+  busy = true;
+  await ready;
+  const [lng, lat] = pt, Rm = S.R * 1000;
+  const el = document.createElement('div'); el.className = 'pin' + (S.mode === 'stand' ? ' stand' : '');
+  if (marker) marker.remove();
+  marker = new maplibregl.Marker({element:el}).setLngLat(pt).addTo(map);
+  ring(lng, lat, Rm);
+  $('#big').textContent = '';
+  try {
+    progress(0, 'Hoogtedata laden…');
+    const g = await buildGrid(lng, lat, Rm);
+    if (id !== runId) return;
+    G = g; busy = false;
+    if (S.useTrees || S.showForest) {
+      g.forestOK = null; // wordt opgehaald: eerst een kaart zonder bos laten zien
+      compute();
+      try { rasterForest(g, await forest(g.bbox)); g.forestOK = true; }
+      catch { g.forestOK = false; }
+      if (id !== runId) return;
+    }
+    compute();
+    drawForest();
+  } catch (e) {
+    if (id === runId) progress(null, 'Er ging iets mis: ' + e.message + '. Controleer je verbinding en probeer opnieuw.');
+  }
+  if (id === runId) busy = false;
+}
+function compute() {
+  if (!G) return;
+  const t0 = performance.now();
+  const doel = S.mode === 'doel';
+  VIS = viewshed(G, doel ? S.tgt : S.eye, doel ? S.eye : S.tgt, S.useTrees && G.forestOK);
+  let v = 0, all = 0;
+  for (const x of VIS) { if (x) all++; if (x === 2) v++; }
+  setLayer('vs', i => VIS[i] === 2 ? [255, 208, 40, 165] : VIS[i] === 1 ? [20, 34, 34, 95] : null);
+  const pct = Math.round(v / all * 100), h0 = G.dem[(G.oy | 0) * G.w + (G.ox | 0)];
+  $('#big').textContent = doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
+  const bos = !S.useTrees ? 'zonder bos' : G.forestOK ? `bos ${S.tree} m hoog` : G.forestOK === null ? 'bos wordt nog opgehaald uit OpenStreetMap…' : 'bosdata niet beschikbaar, zonder bos';
+  progress(null, `${doel ? 'Doel' : 'Standplaats'} op ${fmt(h0)} m · straal ${S.R} km · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (data ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m) · ${bos} · ${fmt(performance.now() - t0)} ms`);
+}
+
+/* ---------- invoer ---------- */
+map.on('click', e => { pt = [e.lngLat.lng, e.lngLat.lat]; if (innerWidth <= 700) $('#panel').classList.add('dicht'); run(); });
+map.on('mousemove', e => {
+  const r = $('#read');
+  if (!G || !VIS) return (r.style.display = 'none');
+  const ix = Math.floor(lon2x(e.lngLat.lng, G.z) - G.x0), iy = Math.floor(lat2y(e.lngLat.lat, G.z) - G.y0);
+  if (ix < 0 || iy < 0 || ix >= G.w || iy >= G.h || !VIS[iy * G.w + ix]) return (r.style.display = 'none');
+  const d = Math.hypot(ix - G.ox, iy - G.oy) * G.mpp / 1000;
+  r.textContent = `${fmt(G.dem[iy * G.w + ix])} m · ${fmt(d, 1)} km · ${VIS[iy * G.w + ix] === 2 ? 'zichtbaar' : 'niet zichtbaar'}${G.tree[iy * G.w + ix] ? ' · bos' : ''}`;
+  r.style.display = 'block';
+});
+map.getCanvas().addEventListener('mouseleave', () => $('#read').style.display = 'none');
+
+function setMode(m) {
+  S.mode = m; save();
+  $('#m-doel').setAttribute('aria-pressed', m === 'doel');
+  $('#m-stand').setAttribute('aria-pressed', m === 'stand');
+  hint();
+  if (marker) marker.getElement().classList.toggle('stand', m === 'stand');
+  if (G && !busy) compute();
+}
+$('#m-doel').onclick = () => setMode('doel');
+$('#m-stand').onclick = () => setMode('stand');
+
+const SL = {R:v => v + ' km', eye:v => fmt(+v, 1) + ' m', tgt:v => v + ' m', tree:v => v + ' m'};
+for (const k in SL) {
+  const inp = $('#' + k), out = $('#o-' + k);
+  inp.value = S[k]; out.textContent = SL[k](S[k]);
+  inp.oninput = () => { S[k] = +inp.value; out.textContent = SL[k](S[k]); };
+  inp.onchange = () => { save(); if (k === 'R') run(); else if (G && !busy) compute(); };
+}
+for (const k of ['useTrees', 'showForest', 'terrain']) {
+  const c = $('#' + k); c.checked = S[k];
+  c.onchange = async () => {
+    S[k] = c.checked; save();
+    if (k === 'terrain') return map.setTerrain(S.terrain ? {source:'dem', exaggeration:1} : null);
+    if (G && !busy && G.forestOK === undefined && c.checked) return run();
+    if (k === 'showForest') drawForest(); else if (G && !busy) compute();
+  };
+}
+$('#base').value = S.base;
+$('#base').onchange = e => { S.base = e.target.value; save(); for (const k in BASES) map.setLayoutProperty('b_' + k, 'visibility', k === S.base ? 'visible' : 'none'); };
+$('#tog').onclick = () => $('#panel').classList.toggle('dicht');
+if (innerWidth > 700) $('#inst').open = true;
+
+$('#zoek').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('#q').value.trim(), ul = $('#res');
+  ul.textContent = '';
+  if (!q) return;
+  const m = q.match(/^\s*(-?\d+(?:[.,]\d+)?)\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)\s*$/);
+  if (m) { map.flyTo({center:[parseFloat(m[2].replace(',', '.')), parseFloat(m[1].replace(',', '.'))], zoom:13}); return; }
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=nl&q=' + encodeURIComponent(q));
+    const js = await r.json();
+    if (!js.length) { const li = document.createElement('li'); li.className = 'mute'; li.textContent = 'Niets gevonden.'; ul.append(li); return; }
+    for (const it of js) {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button'; b.textContent = it.display_name;
+      b.onclick = () => { ul.textContent = ''; map.flyTo({center:[+it.lon, +it.lat], zoom:13, pitch:55}); };
+      li.append(b); ul.append(li);
+    }
+  } catch { const li = document.createElement('li'); li.className = 'mute'; li.textContent = 'Zoeken lukt nu niet.'; ul.append(li); }
+};
+$('#gps').onclick = () => {
+  if (!navigator.geolocation) return progress(null, 'Locatie is niet beschikbaar in deze browser.');
+  progress(null, 'Locatie bepalen…');
+  navigator.geolocation.getCurrentPosition(p => {
+    pt = [p.coords.longitude, p.coords.latitude];
+    map.flyTo({center:pt, zoom:13});
+    setMode('stand'); run();
+  }, () => progress(null, 'Locatie kreeg geen toestemming of is niet gevonden.'), {enableHighAccuracy:true, timeout:15000});
+};
+
+map.on('load', () => {
+  readyOk();
+  try { map.setSky({'sky-color':'#8fb8d8', 'horizon-color':'#dde6ea', 'fog-color':'#e3e9ec', 'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.5}); } catch {}
+});
+hint(); setMode(S.mode);
+window.UZK = {map, get G() { return G; }, get VIS() { return VIS; }, run:(lng, lat) => { pt = [lng, lat]; return run(); }};
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
