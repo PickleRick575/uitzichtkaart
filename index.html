@@ -126,7 +126,6 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
     <label class="ck"><input type="checkbox" id="showForest"> Bos tonen op de kaart</label>
     <label class="ck"><input type="checkbox" id="terrain"> 3D-reliëf</label>
     <label class="ck"><input type="checkbox" id="grid"> MGRS-raster en kaartvierkanten</label>
-    <label class="ck"><input type="checkbox" id="trees3d"> Bomen in 3D (rond het gekozen punt, vanaf dichtbij)</label>
     <div class="row" style="margin:6px 0"><span>Ondergrond</span>
       <select id="base"><option value="topo">Topografisch</option><option value="foto">Luchtfoto</option><option value="osm">OpenStreetMap</option></select>
     </div>
@@ -140,7 +139,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 <script>
 {
 const $ = s => document.querySelector(s);
-const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, trees3d:true};
+const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true};
 try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
 const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
@@ -488,80 +487,6 @@ function gridUpdate() {
   map.getSource('mg').setData({type:'FeatureCollection', features:S.grid ? gridData() : []});
 }
 
-/* ---------- bomen in 3D ---------- */
-// three.js als eigen laag in MapLibre. De bomen komen uit het bosraster van de laatste berekening,
-// staan op de terreinhoogte van de kaart en worden alleen rond het midden van het beeld getekend.
-let T3 = null, T3busy = false, T3at = null;
-async function t3Init() {
-  if (T3) return T3;
-  const THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js');
-  const MAX = innerWidth <= 700 ? 15000 : 30000;
-  const crownG = new THREE.ConeGeometry(1, 0.8, 7); crownG.rotateX(Math.PI / 2); crownG.translate(0, 0, 0.6);
-  const trunkG = new THREE.CylinderGeometry(0.12, 0.16, 0.25, 5); trunkG.rotateX(Math.PI / 2); trunkG.translate(0, 0, 0.125);
-  const crown = new THREE.InstancedMesh(crownG, new THREE.MeshLambertMaterial({color:0xffffff}), MAX);
-  const trunk = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({color:0x5a4330}), MAX);
-  crown.count = trunk.count = 0; crown.frustumCulled = trunk.frustumCulled = false;
-  const scene = new THREE.Scene(), camera = new THREE.Camera();
-  scene.add(crown, trunk, new THREE.HemisphereLight(0xe6f0ff, 0x40402c, 1.7));
-  const sun = new THREE.DirectionalLight(0xfff4e0, 2.2); sun.position.set(-0.5, -0.8, 1); scene.add(sun);
-  const t = {THREE, MAX, crown, trunk, scene, camera, origin:null};
-  t.layer = {id:'bomen3d', type:'custom', renderingMode:'3d',
-    onAdd(m, gl) { t.renderer = new THREE.WebGLRenderer({canvas:m.getCanvas(), context:gl, antialias:true}); t.renderer.autoClear = false; },
-    render(gl, matrix) {
-      if (!t.origin || !crown.count) return;
-      const o = t.origin;
-      // MapLibre tekent ten opzichte van de terreinhoogte in het midden (transform.elevation); de bomen hebben absolute hoogtes.
-      const ev = S.terrain ? map.transform.elevation : 0;
-      t.camera.projectionMatrix = new THREE.Matrix4().fromArray(matrix).multiply(new THREE.Matrix4().makeTranslation(o.x, o.y, 0).scale(new THREE.Vector3(o.s, -o.s, o.s))).multiply(new THREE.Matrix4().makeTranslation(0, 0, -ev));
-      t.renderer.resetState();
-      t.renderer.render(scene, t.camera);
-    }};
-  map.addLayer(t.layer);
-  return T3 = t;
-}
-const hash = n => { n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d); n = Math.imul(n ^ (n >>> 12), 0x297a2d39); return ((n ^ (n >>> 15)) >>> 0) / 4294967296; };
-async function trees3d(force) {
-  const on = S.trees3d && G && G.forestOK && map.getZoom() >= 12.5;
-  if (!on) { if (T3 && T3.crown.count) { T3.crown.count = T3.trunk.count = 0; map.triggerRepaint(); } T3at = null; return; }
-  const c = map.getCenter();
-  if (!force && T3at && T3at.g === G && T3at.tree === S.tree && Math.abs(T3at.z - map.getZoom()) < 0.7 && map.project(T3at.c).dist(map.project(c)) < innerWidth / 4) return;
-  if (T3busy) return; T3busy = true;
-  try {
-    const t = await t3Init(), {THREE, MAX, crown, trunk} = t, g = G, W = TS * 2**g.z;
-    const Rv = Math.min(2500, 2500 * 2**(13 - map.getZoom())), rc = Rv / g.mpp;
-    const cx = lon2x(c.lng, g.z) - g.x0, cy = lat2y(c.lat, g.z) - g.y0;
-    let k = Math.max(1, Math.round(9 / g.mpp));
-    const area = () => { let n = 0; for (let y = Math.max(0, cy - rc | 0); y < Math.min(g.h, cy + rc); y += k) for (let x = Math.max(0, cx - rc | 0); x < Math.min(g.w, cx + rc); x += k) n += g.tree[(y | 0) * g.w + (x | 0)]; return n; };
-    while (area() > MAX) k++;
-    const ox = lon2x(c.lng, g.z) / W, oy = lat2y(c.lat, g.z) / W, s = 1 / (CIRC * Math.cos(c.lat * RAD));
-    t.origin = {x:ox, y:oy, s};
-    const M = new THREE.Matrix4(), col = new THREE.Color(), q = new THREE.Quaternion(), P = new THREE.Vector3(), Sc = new THREE.Vector3();
-    let n = 0;
-    for (let y = Math.max(0, Math.floor(cy - rc)); y < Math.min(g.h, cy + rc) && n < MAX; y += k)
-      for (let x = Math.max(0, Math.floor(cx - rc)); x < Math.min(g.w, cx + rc) && n < MAX; x += k) {
-        const idx = y * g.w + x;
-        if (!g.tree[idx] || (x - cx)**2 + (y - cy)**2 > rc * rc) continue;
-        const h1 = hash(idx), h2 = hash(idx + 7919), h3 = hash(idx * 31 + 1);
-        const gx = g.x0 + x + 0.5 + (h1 - 0.5) * k, gy = g.y0 + y + 0.5 + (h2 - 0.5) * k;
-        const lng = x2lon(gx, g.z), lat = y2lat(gy, g.z);
-        let el = 0;
-        if (S.terrain) { const r = map.queryTerrainElevation([lng, lat]); el = r == null ? g.dem[idx] : r + map.transform.elevation; }
-        const ht = Math.max(3, S.tree * (0.65 + 0.6 * h3)), r = ht * (0.17 + 0.08 * h1);
-        P.set((gx / W - ox) / s, -(gy / W - oy) / s, el - 0.5);
-        Sc.set(r, r, ht); M.compose(P, q, Sc); crown.setMatrixAt(n, M);
-        Sc.set(ht * 0.3, ht * 0.3, ht); M.compose(P, q, Sc); trunk.setMatrixAt(n, M);
-        col.setHSL(0.27 + 0.08 * h2, 0.45 + 0.2 * h1, 0.16 + 0.1 * h3, THREE.SRGBColorSpace); crown.setColorAt(n, col);
-        n++;
-      }
-    crown.count = trunk.count = n;
-    crown.instanceMatrix.needsUpdate = trunk.instanceMatrix.needsUpdate = true;
-    if (crown.instanceColor) crown.instanceColor.needsUpdate = true;
-    T3at = {g, c, z:map.getZoom(), tree:S.tree};
-    map.triggerRepaint();
-  } catch (e) { console.warn('3D-bomen:', e); }
-  T3busy = false;
-}
-
 /* ---------- status ---------- */
 function progress(f, text) {
   $('#bar').style.display = f == null ? 'none' : 'block';
@@ -605,7 +530,6 @@ async function run() {
     }
     compute();
     drawForest();
-    trees3d();
   } catch (e) {
     if (id === runId) progress(null, 'Er ging iets mis: ' + e.message + '. Controleer je verbinding en probeer opnieuw.');
   }
@@ -637,12 +561,11 @@ function clearAll() {
   if (marker) { marker.remove(); marker = null; }
   for (const id of ['vs', 'bos', 'ring']) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); }
   $('#pinfo').hidden = true; $('#start').hidden = false; $('#big').textContent = '';
-  trees3d();
   progress(null, 'Of typ coördinaten in het zoekveld (MGRS of graden): dan wordt dat punt meteen gekozen.');
 }
 function showRes(text) { const li = document.createElement('li'); li.className = 'mute'; li.textContent = text; $('#res').append(li); }
 map.on('click', e => choose([e.lngLat.lng, e.lngLat.lat]));
-map.on('moveend', () => { if (S.grid) gridUpdate(); trees3d(); });
+map.on('moveend', () => { if (S.grid) gridUpdate(); });
 $('#clear').onclick = clearAll;
 addEventListener('keydown', e => { if (e.key === 'Escape' && pt && document.activeElement.tagName !== 'INPUT') clearAll(); });
 $('#copy').onclick = async () => {
@@ -678,7 +601,7 @@ for (const k in SL) {
   const inp = $('#' + k), out = $('#o-' + k);
   inp.value = S[k]; out.textContent = SL[k](S[k]);
   inp.oninput = () => { S[k] = +inp.value; out.textContent = SL[k](S[k]); chips(); };
-  inp.onchange = () => { save(); if (k === 'R') run(); else { if (G && !busy) compute(); if (k === 'tree') trees3d(true); } };
+  inp.onchange = () => { save(); if (k === 'R') run(); else if (G && !busy) compute(); };
 }
 function chips() {
   for (const box of document.querySelectorAll('.chips')) for (const b of box.children) b.setAttribute('aria-pressed', +b.dataset.v === S[box.dataset.for]);
@@ -690,13 +613,12 @@ for (const box of document.querySelectorAll('.chips')) box.onclick = e => {
   save(); chips(); if (G && !busy) compute();
 };
 chips();
-for (const k of ['useTrees', 'showForest', 'terrain', 'grid', 'trees3d']) {
+for (const k of ['useTrees', 'showForest', 'terrain', 'grid']) {
   const c = $('#' + k); c.checked = S[k];
   c.onchange = async () => {
     S[k] = c.checked; save();
-    if (k === 'terrain') { map.setTerrain(S.terrain ? {source:'dem', exaggeration:1} : null); return setTimeout(() => trees3d(true), 500); }
+    if (k === 'terrain') return map.setTerrain(S.terrain ? {source:'dem', exaggeration:1} : null);
     if (k === 'grid') return gridUpdate();
-    if (k === 'trees3d') return trees3d(true);
     if (G && !busy && G.forestOK === undefined && c.checked) return run();
     if (k === 'showForest') drawForest(); else if (G && !busy) compute();
   };
@@ -755,7 +677,7 @@ map.on('load', () => {
   try { map.setSky({'sky-color':'#8fb8d8', 'horizon-color':'#dde6ea', 'fog-color':'#e3e9ec', 'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.5}); } catch {}
 });
 hint(); setMode(S.mode);
-window.UZK = {map, toMGRS, fromMGRS, ll2utm, utm2ll, trees3d, get T3() { return T3; }, get G() { return G; }, get VIS() { return VIS; }, run:(lng, lat) => { pt = [lng, lat]; return run(); }};
+window.UZK = {map, toMGRS, fromMGRS, ll2utm, utm2ll, get G() { return G; }, get VIS() { return VIS; }, run:(lng, lat) => { pt = [lng, lat]; return run(); }};
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
