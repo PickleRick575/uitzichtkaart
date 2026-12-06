@@ -10,13 +10,14 @@ Webapp om op een 3D-kaart te zien vanaf welke plekken een doel zichtbaar is (of 
 
 Dat start `python -m http.server` op poort 8765 en opent http://localhost:8765/. Een webserver is nodig omdat de pagina tegels en bosdata van andere sites haalt; als `file://` werkt dat niet overal.
 
-## Verbinding (twee antennes)
+## Verbinding (grondstation ↔ drone)
 
-In de modus **Verbinding** kies je antenne A en daarna B, elk met een eigen antennehoogte. Je krijgt:
-vrij zicht ja/nee (en waar het blokkeert), het hoogteprofiel met terrein en bomen, afstand en richting (graden en mil),
-de antennehoogte die nodig is voor vrij zicht, en met een frequentie ook de eerste Fresnelzone (60% vrij) en het
-vrije-ruimteverlies. De aardkromming telt mee met k = 4/3. De gele kaart toont waar antenne B zicht op A zou hebben.
-B moet binnen de straal rond A liggen.
+In de modus **Verbinding** kies je grondstation A (antennehoogte in m) en de plek van drone B, met een vlieghoogte
+tot 14.500 ft, in voet of meter, boven de grond (AGL) of boven zeeniveau (AMSL). Je krijgt: vrij zicht ja/nee
+(en waar het blokkeert), het hoogteprofiel met terrein en bomen, afstand en richting (graden en mil), de minimale
+vlieghoogte voor zicht (AGL en AMSL), en met een frequentie ook de eerste Fresnelzone (60% vrij) en het
+vrije-ruimteverlies. De aardkromming telt mee met k = 4/3. De gele kaart toont waar de drone op de ingestelde hoogte
+zicht op A heeft. B moet binnen de straal rond A liggen.
 
 ## Gemeten boomhoogtes
 

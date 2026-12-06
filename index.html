@@ -104,7 +104,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
   <div class="seg" role="group" aria-label="Wat wil je weten?">
     <button id="m-doel" aria-pressed="true">Doel<small>Vanwaar zie ik dit?</small></button>
     <button id="m-stand" aria-pressed="false">Standplaats<small>Wat zie ik hiervandaan?</small></button>
-    <button id="m-link" aria-pressed="false">Verbinding<small>Zicht tussen 2 antennes</small></button>
+    <button id="m-link" aria-pressed="false">Verbinding<small>Grondstation ↔ drone</small></button>
   </div>
   <p class="hint fold" id="hint"></p>
   <div id="status">
@@ -121,12 +121,17 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
     </div>
   </div>
   <div id="link" hidden>
-    <label class="sl">Antennehoogte A <output id="o-antA"></output><input type="range" id="antA" min="0" max="100" step="0.5"></label>
-    <label class="sl">Antennehoogte B <output id="o-antB"></output><input type="range" id="antB" min="0" max="100" step="0.5"></label>
+    <label class="sl">Antennehoogte grondstation A <output id="o-antA"></output><input type="range" id="antA" min="0" max="100" step="0.5"></label>
+    <label class="sl"><span>Vlieghoogte drone B</span><output id="o-dH"></output><input type="range" id="dH" min="0" max="14500" step="50">
+      <span class="chips" id="dchips"><button type="button" data-m="120">400 ft</button><button type="button" data-m="304.8">1.000 ft</button><button type="button" data-m="1524">5.000 ft</button><button type="button" data-m="4419.6">14.500 ft</button></span></label>
+    <div class="row" style="margin:4px 0;flex-wrap:wrap">
+      <select id="dRef" aria-label="Hoogte ten opzichte van"><option value="agl">boven de grond (AGL)</option><option value="amsl">boven zeeniveau (AMSL)</option></select>
+      <select id="dUnit" aria-label="Eenheid"><option value="ft">voet</option><option value="m">meter</option></select>
+    </div>
     <div class="row" style="margin:4px 0"><span>Frequentie</span>
       <select id="freq"><option value="0">Alleen zichtlijn</option><option value="0.433">433 MHz</option><option value="0.868">868 MHz</option><option value="1.3">1,3 GHz</option><option value="2.4">2,4 GHz</option><option value="5.8">5,8 GHz</option></select>
     </div>
-    <div id="l-res"><p class="mute" style="margin:6px 0 0">Tik op de kaart voor antenne A, daarna voor antenne B.</p></div>
+    <div id="l-res"><p class="mute" style="margin:6px 0 0">Tik op de kaart voor grondstation A, daarna voor drone B.</p></div>
     <svg id="prof" hidden role="img" aria-label="Hoogteprofiel tussen A en B"></svg>
     <div class="row" style="margin-top:6px"><button type="button" id="newA">Nieuw punt A</button><button type="button" id="swapAB">A en B wisselen</button></div>
   </div>
@@ -159,7 +164,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 <script>
 {
 const $ = s => document.querySelector(s);
-const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, antA:10, antB:2, freq:0};
+const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, antA:10, dH:120, dRef:'agl', dUnit:'ft', freq:0};
 try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
 const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
@@ -178,6 +183,8 @@ function fromMGRS(txt) {
   if (!/^\d{1,2}[C-HJ-NP-X][A-HJ-NP-Z]{2}(\d\d){0,5}$/.test(t)) return null;
   try { return mgrs.toPoint(t); } catch { return null; }
 }
+const FT = 0.3048;
+const hFmt = m => S.dUnit === 'ft' ? `${fmt(m / FT)} ft` : `${fmt(m)} m`;
 const ll = (lng, lat) => `${fmt(Math.abs(lat), 5)}° ${lat < 0 ? 'Z' : 'N'}, ${fmt(Math.abs(lng), 5)}° ${lng < 0 ? 'W' : 'O'}`;
 
 /* ---------- kaart ---------- */
@@ -339,7 +346,7 @@ function rasterForest(g, polys) {
 /* ---------- zichtlijnanalyse (radiale sweep) ---------- */
 // Elke straal vanaf het bronpunt houdt de steilste helling tot nu toe bij (terrein + bomen).
 // Een cel is zichtbaar als de lijn naar (grond + hoogte) daar niet onder ligt.
-function viewshed(g, hSrc, hCell, trees, osm) {
+function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null) {
   const {w, h, dem, tree, chm, cov, mpp, ox, oy} = g;
   const bil = (x, y) => {
     const u = Math.min(Math.max(x - 0.5, 0), w - 1.001), v = Math.min(Math.max(y - 0.5, 0), h - 1.001);
@@ -358,7 +365,10 @@ function viewshed(g, hSrc, hCell, trees, osm) {
       const x = ox + dx * t, y = oy + dy * t, ix = x | 0, iy = y | 0;
       if (ix < 0 || iy < 0 || ix >= w || iy >= h) break;
       const idx = iy * w + ix, d = t * mpp, gr = bil(x, y) - d * d * k;
-      if (vis[idx] !== 2) vis[idx] = (gr + hCell - z0) / d >= maxS ? 2 : 1;
+      if (vis[idx] !== 2) {
+        const zt = cellAbs == null ? gr + hCell : cellAbs - d * d * k; // drone op vaste hoogte boven zeeniveau
+        vis[idx] = (zt - z0) / d >= maxS && zt >= gr ? 2 : 1;
+      }
       const th = !trees || t < 1.5 ? 0 : cov[idx] ? chm[idx] : tree[idx] ? tH : 0; // gemeten boomhoogte, anders OSM-bos
       const s = (gr + th - z0) / d;
       if (s > maxS) maxS = s;
@@ -590,7 +600,7 @@ function setB(c) {
   if (markerB) { markerB.remove(); markerB = null; }
   if (map.getSource('linkln')) map.getSource('linkln').setData({type:'FeatureCollection', features:[]});
   if (c) {
-    const el = document.createElement('div'); el.className = 'pin ant'; el.textContent = 'B';
+    const el = document.createElement('div'); el.className = 'pin ant'; el.textContent = 'B'; el.title = 'Drone';
     markerB = new maplibregl.Marker({element:el}).setLngLat(c).addTo(map);
   }
   linkUpdate();
@@ -622,10 +632,11 @@ function linkUpdate() {
   const box = $('#l-res'), svg = $('#prof');
   if (S.mode !== 'link') return;
   if (!pt || !G) { svg.hidden = true; return; }
-  if (!linkB) { svg.hidden = true; box.innerHTML = '<p class="mute" style="margin:6px 0 0">Tik nu op de kaart voor antenne B.</p>'; return; }
+  if (!linkB) { svg.hidden = true; box.innerHTML = '<p class="mute" style="margin:6px 0 0">Tik nu op de kaart voor de plek van drone B.</p>'; return; }
   const pr = linkProfile(G);
   if (!pr) { svg.hidden = true; box.innerHTML = '<p class="bad" style="margin:6px 0 0">B ligt buiten het berekende gebied. Vergroot de straal of kies B dichterbij.</p>'; return; }
-  const {P, D} = pr, f = S.freq, zA = P[0].z + S.antA, zB = P[P.length - 1].z + S.antB;
+  const {P, D} = pr, f = S.freq, zA = P[0].z + S.antA, gB = P[P.length - 1].z, zB = S.dRef === 'amsl' ? S.dH : gB + S.dH;
+  if (zB < gB) { svg.hidden = true; box.innerHTML = `<p class="bad" style="margin:6px 0 0">Op ${hFmt(S.dH)} AMSL zit de drone hier onder de grond: het terrein bij B ligt op ${hFmt(gB)}.</p>`; return; }
   const fres = d => f ? 17.32 * Math.sqrt((d / 1000) * ((D - d) / 1000) / (f * D / 1000)) : 0;
   let worst = {c:Infinity}, worstF = {c:Infinity}, needA = 0, needB = 0;
   for (const p of P) {
@@ -647,16 +658,18 @@ function linkUpdate() {
     : `Zicht vrij, maar de Fresnelzone is beperkt op ${fmt(worstF.p.d / 1000, 2)} km`;
   const az = bearing(pt, linkB), fspl = f ? 20 * Math.log10(D / 1000) + 20 * Math.log10(f * 1000) + 32.44 : 0;
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-  const need = (h, other) => h <= 0 ? `0 m (huidige hoogte volstaat)` : h > 1000 ? 'meer dan 1 km: praktisch niet haalbaar' : `${fmt(h, 1)} m antenne (${other} blijft ${fmt(other === 'A' ? S.antA : S.antB, 1)} m)`;
+  const needA_ = h => h <= 0 ? '0 m (huidige hoogte volstaat)' : h > 1000 ? 'meer dan 1 km: praktisch niet haalbaar' : `${fmt(h, 1)} m antenne (drone blijft op ${hFmt(S.dH)} ${S.dRef.toUpperCase()})`;
+  const needB_ = h => h <= 0 ? 'direct boven de grond al zicht' : h > 4419.6 ? 'boven 14.500 ft: geen zicht haalbaar' : `${hFmt(h)} AGL · ${hFmt(h + gB)} AMSL`;
   box.innerHTML = `<div class="verdict ${cls}">${head}</div><dl>`
     + row('Afstand', `${fmt(D / 1000, 2)} km`)
     + row('Richting A→B', `${fmt(az)}° · ${fmt(az * 6400 / 360)} mil`)
-    + row('Hoogte A / B', `${fmt(P[0].z)} m + ${fmt(S.antA, 1)} / ${fmt(P[P.length - 1].z)} m + ${fmt(S.antB, 1)}`)
+    + row('Grondstation A', `${fmt(P[0].z)} m + ${fmt(S.antA, 1)} m antenne`)
+    + row('Drone B', `${hFmt(zB)} AMSL · ${hFmt(zB - gB)} boven de grond (${hFmt(gB)})`)
     + row('Kleinste marge', `${worst.c >= 0 ? '' : '−'}${fmt(Math.abs(worst.c), 1)} m${f ? ` (Fresnel 60%: ${worstF.c >= 0 ? '' : '−'}${fmt(Math.abs(worstF.c), 1)} m)` : ''}`)
-    + row('Nodig bij A', need(needA, 'B'))
-    + row('Nodig bij B', need(needB, 'A'))
+    + row('Minimale vlieghoogte', needB_(needB))
+    + row('Nodig bij A', needA_(needA))
     + (f ? row('Vrije-ruimteverlies', `${fmt(fspl, 1)} dB`) : '')
-    + row('B in MGRS', toMGRS(linkB[0], linkB[1]))
+    + row('Drone B in MGRS', toMGRS(linkB[0], linkB[1]))
     + '</dl>';
   // lijn op de kaart
   const ln = {type:'FeatureCollection', features:[{type:'Feature', properties:{ok:clear ? 1 : 0}, geometry:{type:'LineString', coordinates:[pt, linkB]}}]};
@@ -704,8 +717,8 @@ function hint() {
   $('#hint').textContent = S.mode === 'doel'
     ? 'Tik op de kaart op wat je wilt zien: een top, een meer, een gebouw. Geel wordt dan de plekken van waaruit dat doel te zien is.'
     : S.mode === 'stand' ? 'Tik op de kaart op je standplaats. Geel wordt dan alles wat je vanaf daar kunt zien.'
-    : 'Tik op de kaart voor antenne A en daarna voor antenne B. Je ziet of er vrij zicht is, met het hoogteprofiel ertussen. Geel: waar antenne B zicht op A zou hebben.';
-  $('#lg-vis').textContent = S.mode === 'doel' ? 'doel zichtbaar vanaf hier' : S.mode === 'stand' ? 'zichtbaar vanaf standplaats' : 'antenne B ziet A';
+    : 'Tik op de kaart voor grondstation A en daarna voor de plek van drone B. Je ziet of er vrij zicht is, met het hoogteprofiel en de minimale vlieghoogte. Geel: waar de drone op de ingestelde hoogte zicht op A heeft.';
+  $('#lg-vis').textContent = S.mode === 'doel' ? 'doel zichtbaar vanaf hier' : S.mode === 'stand' ? 'zichtbaar vanaf standplaats' : 'drone heeft zicht op A';
   $('#link').hidden = S.mode !== 'link';
 }
 
@@ -753,12 +766,13 @@ function compute() {
   if (!G) return;
   const t0 = performance.now();
   const doel = S.mode === 'doel', link = S.mode === 'link';
-  VIS = viewshed(G, link ? S.antA : doel ? S.tgt : S.eye, link ? S.antB : doel ? S.eye : S.tgt, S.useTrees, !!G.forestOK);
+  VIS = link ? viewshed(G, S.antA, S.dRef === 'agl' ? S.dH : 0, S.useTrees, !!G.forestOK, S.dRef === 'amsl' ? S.dH : null)
+    : viewshed(G, doel ? S.tgt : S.eye, doel ? S.eye : S.tgt, S.useTrees, !!G.forestOK);
   let v = 0, all = 0;
   for (const x of VIS) { if (x) all++; if (x === 2) v++; }
   setLayer('vs', i => VIS[i] === 2 ? [255, 208, 40, 165] : VIS[i] === 1 ? [20, 34, 34, 95] : null);
   const pct = Math.round(v / all * 100), h0 = G.dem[(G.oy | 0) * G.w + (G.ox | 0)];
-  $('#big').textContent = link ? `Antenne B ziet A vanaf ${pct}% van het gebied` : doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
+  $('#big').textContent = link ? `Drone op ${hFmt(S.dH)} ${S.dRef.toUpperCase()} heeft zicht op A boven ${pct}% van het gebied` : doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
   const cf = G.chmFrac, osmTxt = G.forestOK ? `OSM-bos ${S.tree} m hoog` : G.forestOK === null ? 'OSM-bos wordt nog opgehaald…' : G.forestOK === false ? 'OSM-bos nu niet bereikbaar, daar zonder bos' : '';
   const bos = !S.useTrees ? 'zonder bos' : cf >= 0.999 ? 'gemeten boomhoogtes (Meta, ~1 m)' : cf > 0 ? `gemeten boomhoogtes voor ${Math.round(cf * 100)}%, elders ${osmTxt}` : osmTxt || 'zonder bos';
   $('#chmhint').hidden = cf >= 0.99;
@@ -828,10 +842,25 @@ $('#m-stand').onclick = () => setMode('stand');
 $('#m-link').onclick = () => setMode('link');
 $('#newA').onclick = () => { pickA = true; $('#l-res').innerHTML = '<p class="mute" style="margin:6px 0 0">Tik op de kaart voor het nieuwe punt A.</p>'; };
 $('#swapAB').onclick = () => { if (pt && linkB) { const a = pt; pt = linkB; const b = a; run().then(() => setB(b)); } };
+// vlieghoogte drone: intern in meters, op het scherm in voet of meter
+function droneUI() {
+  const ft = S.dUnit === 'ft', inp = $('#dH');
+  inp.max = ft ? 14500 : 4420; inp.step = ft ? 50 : 10;
+  inp.value = Math.round(S.dH / (ft ? FT : 1));
+  $('#o-dH').textContent = `${hFmt(S.dH)} ${S.dRef.toUpperCase()}`;
+  $('#dRef').value = S.dRef; $('#dUnit').value = S.dUnit;
+  for (const b of $('#dchips').children) b.setAttribute('aria-pressed', Math.abs(+b.dataset.m - S.dH) < 1);
+}
+$('#dH').oninput = e => { S.dH = +e.target.value * (S.dUnit === 'ft' ? FT : 1); droneUI(); };
+$('#dH').onchange = () => { save(); if (G && !busy) compute(); };
+$('#dchips').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); S.dH = +b.dataset.m; droneUI(); save(); if (G && !busy) compute(); };
+$('#dRef').onchange = e => { S.dRef = e.target.value; droneUI(); save(); if (G && !busy) compute(); };
+$('#dUnit').onchange = e => { S.dUnit = e.target.value; droneUI(); save(); if (G && !busy) compute(); };
+droneUI();
 $('#freq').value = S.freq;
 $('#freq').onchange = e => { S.freq = +e.target.value; save(); linkUpdate(); };
 
-const SL = {antA:v => fmt(+v, 1) + ' m', antB:v => fmt(+v, 1) + ' m', R:v => v + ' km', eye:v => fmt(+v, 1) + ' m', tgt:v => v + ' m', tree:v => v + ' m'};
+const SL = {antA:v => fmt(+v, 1) + ' m', R:v => v + ' km', eye:v => fmt(+v, 1) + ' m', tgt:v => v + ' m', tree:v => v + ' m'};
 for (const k in SL) {
   const inp = $('#' + k), out = $('#o-' + k);
   inp.value = S[k]; out.textContent = SL[k](S[k]);
@@ -839,9 +868,9 @@ for (const k in SL) {
   inp.onchange = () => { save(); if (k === 'R') run(); else if (G && !busy) compute(); };
 }
 function chips() {
-  for (const box of document.querySelectorAll('.chips')) for (const b of box.children) b.setAttribute('aria-pressed', +b.dataset.v === S[box.dataset.for]);
+  for (const box of document.querySelectorAll('.chips[data-for]')) for (const b of box.children) b.setAttribute('aria-pressed', +b.dataset.v === S[box.dataset.for]);
 }
-for (const box of document.querySelectorAll('.chips')) box.onclick = e => {
+for (const box of document.querySelectorAll('.chips[data-for]')) box.onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   e.preventDefault();
   const k = box.dataset.for; S[k] = +b.dataset.v; $('#' + k).value = S[k]; $('#o-' + k).textContent = SL[k](S[k]);
