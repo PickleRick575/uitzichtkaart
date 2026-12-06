@@ -222,19 +222,21 @@ async function buildGrid(lng, lat, Rm) {
 
 /* ---------- bos uit OpenStreetMap ---------- */
 let osmCache = null; // {bbox, polys}
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 async function forest(bb) {
   if (osmCache && osmCache.bbox[0] <= bb[0] && osmCache.bbox[1] <= bb[1] && osmCache.bbox[2] >= bb[2] && osmCache.bbox[3] >= bb[3]) return osmCache.polys;
   const b = bb.map(v => v.toFixed(5)).join(',');
   const q = `[out:json][timeout:40];(way["landuse"="forest"](${b});way["natural"="wood"](${b});relation["landuse"="forest"](${b});relation["natural"="wood"](${b}););out geom;`;
   let err;
-  for (const url of OVERPASS) {
+  for (const url of [...OVERPASS, OVERPASS[0]]) { // na een rondje nog één keer de hoofdserver
+    if (err) await new Promise(r => setTimeout(r, 2500));
     try {
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 45000);
       const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
       clearTimeout(t);
       if (!r.ok) throw new Error('Overpass ' + r.status);
-      const polys = parseOSM(await r.json());
+      const js = await r.json(); // een storingspagina is XML en faalt hier
+      const polys = parseOSM(js);
       osmCache = {bbox:bb, polys};
       return polys;
     } catch (e) { err = e; }
@@ -419,7 +421,7 @@ function compute() {
   setLayer('vs', i => VIS[i] === 2 ? [255, 208, 40, 165] : VIS[i] === 1 ? [20, 34, 34, 95] : null);
   const pct = Math.round(v / all * 100), h0 = G.dem[(G.oy | 0) * G.w + (G.ox | 0)];
   $('#big').textContent = doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
-  const bos = !S.useTrees ? 'zonder bos' : G.forestOK ? `bos ${S.tree} m hoog` : G.forestOK === null ? 'bos wordt nog opgehaald uit OpenStreetMap…' : 'bosdata niet beschikbaar, zonder bos';
+  const bos = !S.useTrees ? 'zonder bos' : G.forestOK ? `bos ${S.tree} m hoog` : G.forestOK === null ? 'bos wordt nog opgehaald uit OpenStreetMap…' : 'bosdata (Overpass) nu niet bereikbaar, berekend zonder bos: tik later opnieuw';
   progress(null, `${doel ? 'Doel' : 'Standplaats'} op ${fmt(h0)} m · straal ${S.R} km · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (data ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m) · ${bos} · ${fmt(performance.now() - t0)} ms`);
 }
 
