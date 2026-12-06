@@ -85,7 +85,11 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
 .tile span{font-size:12px;color:var(--mute)}
 .tile.ok b{color:var(--ok)}.tile.bad b{color:var(--bad)}
 #chartw{position:relative;flex:1;min-height:120px;border-radius:10px;overflow:hidden;background:var(--sh)}
-#prof{position:absolute;inset:0;width:100%;height:100%;display:block;color:var(--ink);touch-action:pan-y}
+#prof{position:absolute;inset:0;width:100%;height:100%;display:block;color:var(--ink);touch-action:none;cursor:crosshair}
+#zbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#zbar button{min-height:34px;min-width:38px;padding:0 10px;font-size:15px}
+#zbar button:disabled{opacity:.4;cursor:default}
+#zInfo{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
 #tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.3;padding:5px 8px;border-radius:7px;white-space:nowrap;display:none;font-variant-numeric:tabular-nums}
 #sbar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;display:none}
 #sbar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
@@ -171,6 +175,7 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
   <header><div id="verdict" role="status"></div><button type="button" id="shClose" aria-label="Resultaat sluiten">×</button></header>
   <div id="sbar"><i></i></div>
   <div id="tiles"></div>
+  <div id="zbar"><button type="button" id="zOut" aria-label="Uitzoomen">−</button><button type="button" id="zIn" aria-label="Inzoomen">+</button><button type="button" id="zFit">Hele lijn</button><button type="button" id="zBlk">Naar de blokkade</button><span id="zInfo"></span></div>
   <div id="chartw"><svg id="prof" role="img" aria-label="Hoogteprofiel van A naar B met de zichtlijn"></svg><div id="tip"></div></div>
   <div id="foot"></div>
 </section>
@@ -802,34 +807,44 @@ const atT = t => { const z = G.z, x = G.x0 + G.ox + (G.bx - G.ox) * t, y = G.y0 
 
 /* ---------- het profiel ---------- */
 const nice = (range, n) => { const raw = range / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; };
+let VW = null; // ingezoomd stuk van het profiel [van, tot] in m vanaf A; null = alles
+const dist = m => m < 1000 && (!RES || RES.D < 3000 || (VW && VW[1] - VW[0] < 1500)) ? `${fmt(m)} m` : `${fmt(m / 1000, 2)} km`;
 function drawProfile() {
   const svg = $('#prof'), R = RES;
   if (!R || $('#sheet').hidden) return;
   const W = svg.clientWidth, H = svg.clientHeight;
   if (!W || !H) return;
   const {P, D, zA, zB, gA, gB, fres, los, worst, clear, needB, under} = R;
+  const v0 = VW ? VW[0] : 0, v1 = VW ? VW[1] : D, n = P.length - 1;
   const pl = 52, pr = 30, pt0 = 22, pb = 22;
   const U = S.dUnit === 'ft' ? 1 / FT : 1, uL = S.dUnit === 'ft' ? 'ft' : 'm';
+  // alleen het zichtbare stuk (plus één monster aan elke kant)
+  const i0 = Math.max(0, Math.floor(v0 / D * n) - 1), i1 = Math.min(n, Math.ceil(v1 / D * n) + 1), V = P.slice(i0, i1 + 1);
   let lo = Infinity, hi = -Infinity;
-  for (const p of P) { lo = Math.min(lo, p.z); hi = Math.max(hi, p.z + p.th, los(p.t) + fres(p.d)); }
-  hi = Math.max(hi, zA, zB);
-  const pad = (hi - lo) * 0.06 + 3; lo -= pad; hi += pad * 1.6;
-  const X = d => pl + d / D * (W - pl - pr), Y = z => pt0 + (hi - z) / (hi - lo) * (H - pt0 - pb);
+  for (const p of V) { lo = Math.min(lo, p.z); hi = Math.max(hi, p.z + p.th, los(p.t) + fres(p.d)); }
+  if (v0 === 0) hi = Math.max(hi, zA);
+  if (v1 === D) hi = Math.max(hi, zB);
+  const pad = (hi - lo) * 0.06 + (VW ? 1 : 3); lo -= pad; hi += pad * 1.6;
+  const X = d => pl + (d - v0) / (v1 - v0) * (W - pl - pr), Y = z => pt0 + (hi - z) / (hi - lo) * (H - pt0 - pb);
   // per schermpixel het hoogste obstakel bewaren, anders vallen smalle masten weg
-  const step = Math.max(1, Math.floor(P.length / ((W - pl - pr) * 1.5)));
+  const step = Math.max(1, Math.floor(V.length / ((W - pl - pr) * 1.5)));
   const pts = [];
-  for (let i = 0; i < P.length; i += step) {
-    const q = {...P[i]};
-    for (let j = i + 1; j < Math.min(i + step, P.length); j++) { q.tr = Math.max(q.tr, P[j].tr); q.ob = Math.max(q.ob, P[j].ob); q.th = Math.max(q.th, P[j].th); }
+  for (let i = 0; i < V.length; i += step) {
+    const q = {...V[i]};
+    for (let j = i + 1; j < Math.min(i + step, V.length); j++) { q.tr = Math.max(q.tr, V[j].tr); q.ob = Math.max(q.ob, V[j].ob); q.th = Math.max(q.th, V[j].th); }
     pts.push(q);
   }
-  if (pts[pts.length - 1] !== P[P.length - 1] && pts[pts.length - 1].d !== D) pts.push(P[P.length - 1]);
+  if (pts[pts.length - 1] !== V[V.length - 1]) pts.push(V[V.length - 1]);
+  // bij sterk inzoomen staan monsters ver uit elkaar: obstakels als blokjes tekenen, niet als schuine lijnen
+  const blocky = (W - pl - pr) / (V.length || 1) > 6;
   const xy = (d, z) => `${X(d).toFixed(1)},${Y(z).toFixed(1)}`;
-  const top = key => pts.map(p => 'L' + xy(p.d, p.z + p[key])).join('');
-  const back = pts.slice().reverse().map(p => 'L' + xy(p.d, p.z)).join('');
-  const bottom = Y(lo);
+  const half = blocky && V.length > 1 ? (V[1].d - V[0].d) / 2 : 0;
+  const top = key => pts.map(p => half ? `L${xy(p.d - half, p.z + p[key])}L${xy(p.d + half, p.z + p[key])}` : 'L' + xy(p.d, p.z + p[key])).join('');
+  const back = pts.slice().reverse().map(p => half ? `L${xy(p.d + half, p.z)}L${xy(p.d - half, p.z)}` : 'L' + xy(p.d, p.z)).join('');
+  const bottom = Y(lo), f0 = pts[0], fl = pts[pts.length - 1];
   let o = `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="st-sky1"/><stop offset="1" class="st-sky2"/></linearGradient>
-    <linearGradient id="grd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9b48a"/><stop offset="1" stop-color="#8f7a55"/></linearGradient></defs>
+    <linearGradient id="grd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9b48a"/><stop offset="1" stop-color="#8f7a55"/></linearGradient>
+    <clipPath id="plot"><rect x="${pl - 14}" y="0" width="${W - pl - pr + 28}" height="${H - pb + 2}"/></clipPath></defs>
     <rect x="0" y="0" width="${W}" height="${H}" fill="url(#sky)"/>`;
   // rasterlijnen en assen
   const ys = nice((hi - lo) * U, Math.max(2, Math.round((H - pt0 - pb) / 42)));
@@ -838,11 +853,12 @@ function drawProfile() {
     o += `<line x1="${pl}" x2="${W - pr}" y1="${y}" y2="${y}" class="gl"/><text x="${pl - 6}" y="${y + 4}" text-anchor="end" class="ax">${fmt(v)}</text>`;
   }
   o += `<text x="${pl - 6}" y="13" text-anchor="end" class="ax">${uL}</text>`;
-  const xs = nice(D / 1000, Math.max(2, Math.round((W - pl - pr) / 90)));
-  for (let k = 0; k <= D / 1000 + 1e-9; k += xs) {
+  const xs = nice((v1 - v0) / 1000, Math.max(2, Math.round((W - pl - pr) / 90)));
+  for (let k = Math.ceil(v0 / 1000 / xs - 1e-9) * xs; k <= v1 / 1000 + 1e-9; k += xs) {
     const x = X(k * 1000);
-    o += `<line x1="${x}" x2="${x}" y1="${pt0}" y2="${bottom}" class="gl"/><text x="${x}" y="${H - 6}" text-anchor="middle" class="ax">${fmt(k, xs < 1 ? (xs < 0.1 ? 2 : 1) : 0)} km</text>`;
+    o += `<line x1="${x}" x2="${x}" y1="${pt0}" y2="${bottom}" class="gl"/><text x="${x}" y="${H - 6}" text-anchor="middle" class="ax">${xs < 0.1 || (v1 - v0) < 1500 ? fmt(Math.round(k * 1000) || 0) + ' m' : fmt(Math.abs(k) < 1e-9 ? 0 : k, xs < 1 ? 1 : 0) + ' km'}</text>`;
   }
+  o += '<g clip-path="url(#plot)">';
   // Fresnelzone rond de zichtlijn
   if (S.freq && !under) {
     const up = pts.map(p => xy(p.d, los(p.t) + fres(p.d))).join(' L'), dn = pts.slice().reverse().map(p => xy(p.d, los(p.t) - fres(p.d))).join(' L');
@@ -850,10 +866,10 @@ function drawProfile() {
     o += `<path d="M${pts.map(p => xy(p.d, los(p.t) - 0.6 * fres(p.d))).join(' L')}" fill="none" stroke="#b45309" stroke-width="1.2" stroke-dasharray="5 4"/>`;
   }
   // terrein, bomen, gebouwen
-  o += `<path d="M${xy(0, pts[0].z)}${top('tr')}${back}Z" fill="#2f7d4a"/>`;
-  o += `<path d="M${xy(0, pts[0].z)}${top('ob')}${back}Z" fill="#8c2828"/>`;
-  o += `<path d="M${X(0)},${bottom}${pts.map(p => 'L' + xy(p.d, p.z)).join('')}L${X(D)},${bottom}Z" fill="url(#grd)"/>`;
-  o += `<path d="M${xy(0, pts[0].z)}${pts.map(p => 'L' + xy(p.d, p.z)).join('')}" fill="none" stroke="#6e5c3c" stroke-width="1.2"/>`;
+  o += `<path d="M${xy(f0.d - half, f0.z)}${top('tr')}${back}Z" fill="#2f7d4a"/>`;
+  o += `<path d="M${xy(f0.d - half, f0.z)}${top('ob')}${back}Z" fill="#8c2828"/>`;
+  o += `<path d="M${X(f0.d)},${bottom}${pts.map(p => 'L' + xy(p.d, p.z)).join('')}L${X(fl.d)},${bottom}Z" fill="url(#grd)"/>`;
+  o += `<path d="M${xy(f0.d, f0.z)}${pts.map(p => 'L' + xy(p.d, p.z)).join('')}" fill="none" stroke="#6e5c3c" stroke-width="1.2"/>`;
   // zichtlijn: groen, rood waar iets erdoor steekt
   if (!under) {
     o += `<line x1="${X(0)}" y1="${Y(zA)}" x2="${X(D)}" y2="${Y(zB)}" stroke="${clear ? 'var(--ok)' : 'var(--bad)'}" stroke-width="${clear ? 3 : 2}" ${clear ? '' : 'stroke-dasharray="6 4"'}/>`;
@@ -864,54 +880,89 @@ function drawProfile() {
         if (bad) { seg += (on ? 'L' : 'M') + xy(p.d, los(p.t)); on = true; } else on = false;
       }
       o += `<path d="${seg}" fill="none" stroke="var(--bad)" stroke-width="5" stroke-linecap="round"/>`;
-      // het deel tot de eerste blokkade is vrij
     }
   }
   // A: mast met antenne
   const xa = X(0), xb = X(D);
-  o += `<line x1="${xa}" y1="${Y(gA)}" x2="${xa}" y2="${Y(zA)}" stroke="var(--ab)" stroke-width="3"/>
+  if (v0 === 0) o += `<line x1="${xa}" y1="${Y(gA)}" x2="${xa}" y2="${Y(zA)}" stroke="var(--ab)" stroke-width="3"/>
     <path d="M${xa - 7},${Y(zA) + 2} L${xa},${Y(zA) - 9} L${xa + 7},${Y(zA) + 2}" fill="none" stroke="var(--ab)" stroke-width="2.5" stroke-linejoin="round"/>
     <circle cx="${xa}" cy="${Y(zA)}" r="3.5" fill="var(--ab)"/>
     <text x="${xa + 10}" y="${Y(zA) - 8}" class="lb">A · ${fmt(S.antA, 1)} m mast</text>`;
   // B: drone, met stippellijn naar de grond
   const yb = Y(zB);
-  o += `<line x1="${xb}" y1="${Y(gB)}" x2="${xb}" y2="${yb}" stroke="var(--ab)" stroke-width="1.5" stroke-dasharray="3 3"/>
+  if (v1 === D) {
+    o += `<line x1="${xb}" y1="${Y(gB)}" x2="${xb}" y2="${yb}" stroke="var(--ab)" stroke-width="1.5" stroke-dasharray="3 3"/>
     <g transform="translate(${xb},${yb})" stroke="var(--ab)" fill="none" stroke-width="2.2"><line x1="-9" y1="-5" x2="9" y2="5"/><line x1="-9" y1="5" x2="9" y2="-5"/>
     <ellipse cx="-10" cy="-6" rx="6" ry="2"/><ellipse cx="10" cy="-6" rx="6" ry="2"/><ellipse cx="-10" cy="6" rx="6" ry="2"/><ellipse cx="10" cy="6" rx="6" ry="2"/><rect x="-3.5" y="-3" width="7" height="6" rx="2" fill="var(--ab)"/></g>
     <text x="${xb - 20}" y="${yb - 12}" text-anchor="end" class="lb">B · ${hFmt(zB - gB)} AGL</text>`;
-  // minimale vlieghoogte bij B
-  if (needB > 0 && needB < 4419.6 && !under) {
-    const yn = Y(gB + needB);
-    o += `<line x1="${xb - 26}" x2="${xb + 8}" y1="${yn}" y2="${yn}" stroke="var(--warn)" stroke-width="2"/><text x="${xb - 30}" y="${yn + 4}" text-anchor="end" class="lb" style="fill:var(--warn)">min. ${hFmt(needB)}</text>`;
+    // minimale vlieghoogte bij B
+    if (needB > 0 && needB < 4419.6 && !under) {
+      const yn = Y(gB + needB);
+      o += `<line x1="${xb - 26}" x2="${xb + 8}" y1="${yn}" y2="${yn}" stroke="var(--warn)" stroke-width="2"/><text x="${xb - 30}" y="${yn + 4}" text-anchor="end" class="lb" style="fill:var(--warn)">min. ${hFmt(needB)}</text>`;
+    }
   }
   // blokkade of kleinste marge
-  if (!under && worst.p) {
+  if (!under && worst.p && worst.p.d >= v0 && worst.p.d <= v1) {
     const p = worst.p, x = X(p.d), yt = Y(p.z + p.th), yl = Y(los(p.t)), right = x > W * 0.6;
     if (!clear) {
       o += `<circle cx="${x}" cy="${yt}" r="6" fill="var(--bad)" stroke="#fff" stroke-width="2"/>
-        <text x="${x + (right ? -10 : 10)}" y="${x < pl + 170 && Math.abs(Math.min(yt, yl) - Y(zA)) < 30 ? Math.max(yt, yl) + 20 : Math.min(yt, yl) - 10}" text-anchor="${right ? 'end' : 'start'}" class="lb" style="fill:var(--bad)">${worst.by[0].toUpperCase() + worst.by.slice(1)} · ${mF(-worst.c)} te hoog</text>`;
+        <text x="${x + (right ? -10 : 10)}" y="${v0 === 0 && x < pl + 170 && Math.abs(Math.min(yt, yl) - Y(zA)) < 30 ? Math.max(yt, yl) + 20 : Math.max(16, Math.min(yt, yl) - 10)}" text-anchor="${right ? 'end' : 'start'}" class="lb" style="fill:var(--bad)">${worst.by[0].toUpperCase() + worst.by.slice(1)} · ${mF(-worst.c)} te hoog</text>`;
     } else {
       o += `<line x1="${x}" x2="${x}" y1="${yt}" y2="${yl}" stroke="var(--ok)" stroke-width="1.5"/><line x1="${x - 4}" x2="${x + 4}" y1="${yt}" y2="${yt}" stroke="var(--ok)" stroke-width="1.5"/><line x1="${x - 4}" x2="${x + 4}" y1="${yl}" y2="${yl}" stroke="var(--ok)" stroke-width="1.5"/>
         <text x="${x + (right ? -8 : 8)}" y="${(yt + yl) / 2 + 4}" text-anchor="${right ? 'end' : 'start'}" class="lb" style="fill:var(--ok)">marge ${mF(worst.c)}</text>`;
     }
   }
+  o += '</g>';
   o += `<g id="hov" style="display:none"><line id="hv-l" y1="${pt0}" y2="${bottom}" stroke="var(--ink)" stroke-opacity=".5" stroke-width="1"/><circle id="hv-g" r="4" fill="var(--ink)"/><circle id="hv-s" r="4" fill="none" stroke="var(--ink)" stroke-width="2"/></g>`;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = o;
-  R.X = X; R.Y = Y; R.pl = pl; R.pr = pr; R.W = W;
+  Object.assign(R, {X, Y, pl, pr, W, v0, v1});
+  zoomUI();
 }
+// zoomknoppen en het zichtbare stuk op de kaart
+function zoomUI() {
+  const R = RES, z = !!VW;
+  $('#zIn').disabled = !R || (VW && VW[1] - VW[0] <= minSpan() * 1.01);
+  $('#zOut').disabled = $('#zFit').disabled = !z;
+  $('#zBlk').hidden = !R || !R.worst.p || R.under;
+  $('#zBlk').textContent = R && !R.clear ? 'Naar de blokkade' : 'Naar de kleinste marge';
+  $('#zInfo').textContent = !R ? '' : z ? `${dist(VW[0])} – ${dist(VW[1])} van A · ${fmt((VW[1] - VW[0]) / R.D * 100 < 1 ? 1 : (VW[1] - VW[0]) / R.D * 100)}% van de lijn` : 'Scroll, knijp of gebruik + om in te zoomen; sleep om te schuiven.';
+  const data = {type:'FeatureCollection', features:R && z ? [{type:'Feature', geometry:{type:'LineString', coordinates:[atT(VW[0] / R.D), atT(VW[1] / R.D)]}}] : []};
+  if (map.getSource('zseg')) map.getSource('zseg').setData(data);
+  else if (R) {
+    map.addSource('zseg', {type:'geojson', data});
+    map.addLayer({id:'zseg', type:'line', source:'zseg', paint:{'line-color':'#ff5a1f', 'line-width':8, 'line-opacity':0.75}}, map.getLayer('linkln') ? 'linkln' : undefined);
+  }
+}
+const minSpan = () => RES ? Math.min(RES.D, Math.max(20, (G ? G.mpp : 2) * 12)) : 20;
+function zoomTo(c, span) {
+  const R = RES; if (!R) return;
+  span = Math.min(R.D, Math.max(minSpan(), span));
+  if (span >= R.D * 0.999) VW = null;
+  else { let a = c - span / 2; a = Math.min(Math.max(0, a), R.D - span); VW = [a, a + span]; }
+  unhover(); drawProfile();
+}
+const curView = () => VW || [0, RES.D];
+// zoomen rond punt c: de afstand onder de cursor blijft onder de cursor
+function zoomBy(f, c) {
+  const [a, b] = curView();
+  if (c == null) c = (a + b) / 2;
+  const span = Math.min(RES.D, Math.max(minSpan(), (b - a) / f)), k = (c - a) / (b - a);
+  zoomTo(c - k * span + span / 2, span);
+}
+const dAt = clientX => { const R = RES, r = $('#prof').getBoundingClientRect(), [a, b] = curView(); return a + Math.min(1, Math.max(0, (clientX - r.left - R.pl) / (R.W - R.pl - R.pr))) * (b - a); };
 // aanwijzen in het profiel: waarde onder de vinger, en de plek op de kaart
 function hover(e) {
   const R = RES, svg = $('#prof'), tip = $('#tip');
   if (!R || !R.X) return;
-  const r = svg.getBoundingClientRect(), x = e.clientX - r.left;
-  const t = Math.min(1, Math.max(0, (x - R.pl) / (R.W - R.pl - R.pr))), p = R.P[Math.round(t * (R.P.length - 1))];
+  const r = svg.getBoundingClientRect();
+  const p = R.P[Math.round(dAt(e.clientX) / R.D * (R.P.length - 1))];
   const l = R.los(p.t), c = l - (p.z + p.th), xx = R.X(p.d);
   $('#hov').style.display = '';
   $('#hv-l').setAttribute('x1', xx); $('#hv-l').setAttribute('x2', xx);
   $('#hv-g').setAttribute('cx', xx); $('#hv-g').setAttribute('cy', R.Y(p.z + p.th));
   $('#hv-s').setAttribute('cx', xx); $('#hv-s').setAttribute('cy', R.Y(l));
-  tip.innerHTML = `${fmt(p.d / 1000, 2)} km van A<br>grond ${hFmt(p.g)}${p.th ? ` + ${p.k ? KIND[p.k] : 'bomen'} ${fmt(p.th)} m` : ''}<br>zichtlijn ${hFmt(l)} · <b>${c >= 0 ? 'vrij ' + mF(c) : 'geblokkeerd ' + mF(-c)}</b>`;
+  tip.innerHTML = `${dist(p.d)} van A<br>grond ${hFmt(p.g)}${p.th ? ` + ${p.k ? KIND[p.k] : 'bomen'} ${fmt(p.th)} m` : ''}<br>zichtlijn ${hFmt(l)} · <b>${c >= 0 ? 'vrij ' + mF(c) : 'geblokkeerd ' + mF(-c)}</b>`;
   tip.style.display = 'block';
   const tw = tip.offsetWidth;
   tip.style.left = Math.min(Math.max(4, xx + 12 - (xx > r.width * 0.6 ? tw + 24 : 0)), r.width - tw - 4) + 'px';
@@ -929,9 +980,50 @@ function unhover() {
   const h = $('#hov'); if (h) h.style.display = 'none';
   if (map.getLayer('hov')) map.setLayoutProperty('hov', 'visibility', 'none');
 }
-$('#prof').addEventListener('pointermove', hover);
-$('#prof').addEventListener('pointerdown', hover);
-$('#prof').addEventListener('pointerleave', unhover);
+// muis: wiel zoomt rond de cursor, slepen schuift; aanraken: één vinger schuift (of wijst aan), twee vingers knijpen
+const prof = $('#prof'), touch = new Map();
+let drag = null;
+prof.addEventListener('wheel', e => {
+  if (!RES) return;
+  e.preventDefault();
+  zoomBy(e.deltaY < 0 ? 1.35 : 1 / 1.35, dAt(e.clientX));
+}, {passive:false});
+prof.addEventListener('pointerdown', e => {
+  touch.set(e.pointerId, e.clientX);
+  if (!RES) return;
+  prof.setPointerCapture(e.pointerId);
+  if (touch.size === 2) { const [x1, x2] = [...touch.values()]; drag = {pinch:Math.abs(x1 - x2) || 1, view:curView(), c:dAt((x1 + x2) / 2)}; unhover(); return; }
+  drag = {x:e.clientX, view:curView(), moved:false};
+  hover(e);
+});
+prof.addEventListener('pointermove', e => {
+  if (touch.has(e.pointerId)) touch.set(e.pointerId, e.clientX);
+  if (!RES || !RES.X) return;
+  if (drag && drag.pinch && touch.size === 2) {
+    const [x1, x2] = [...touch.values()], [a, b] = drag.view, f = (Math.abs(x1 - x2) || 1) / drag.pinch;
+    const span = Math.min(RES.D, Math.max(minSpan(), (b - a) / f)), k = (drag.c - a) / (b - a);
+    return zoomTo(drag.c - k * span + span / 2, span);
+  }
+  if (drag && !drag.pinch && (e.buttons || e.pointerType === 'touch')) {
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 4) drag.moved = true;
+    if (drag.moved && VW) {
+      const [a, b] = drag.view, dd = -dx / (RES.W - RES.pl - RES.pr) * (b - a);
+      zoomTo((a + b) / 2 + dd, b - a);
+      return;
+    }
+  }
+  hover(e);
+});
+const endPtr = e => { touch.delete(e.pointerId); if (!touch.size) drag = null; };
+prof.addEventListener('pointerup', endPtr);
+prof.addEventListener('pointercancel', endPtr);
+prof.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') unhover(); });
+prof.addEventListener('dblclick', () => { VW = null; drawProfile(); });
+$('#zIn').onclick = () => zoomBy(2);
+$('#zOut').onclick = () => zoomBy(1 / 2);
+$('#zFit').onclick = () => { VW = null; drawProfile(); };
+$('#zBlk').onclick = () => { const R = RES; if (R && R.worst.p) zoomTo(R.worst.p.d, Math.max(minSpan() * 4, R.D * 0.08)); };
 new ResizeObserver(() => drawProfile()).observe($('#chartw'));
 
 /* ---------- dekkingscirkel rond A ---------- */
@@ -1056,7 +1148,7 @@ async function calc() {
   busy = true;
   await ready; await gebLoad;
   if (id !== runId) return;
-  RES = null; openSheet(); frame();
+  RES = null; VW = null; openSheet(); frame();
   $('#tiles').innerHTML = ''; $('#foot').innerHTML = ''; $('#prof').innerHTML = '';
   if (markerX) { markerX.remove(); markerX = null; }
   try {
@@ -1095,8 +1187,8 @@ function clearAll() {
   runId++; busy = false; pt = null; linkB = null; G = null; RES = null; pickA = false;
   for (const m of [marker, markerB, markerX]) if (m) m.remove();
   marker = markerB = markerX = null;
-  for (const id of ['bos', 'linkln-c', 'linkln', 'hov']) { if (map.getLayer(id)) map.removeLayer(id); }
-  for (const id of ['bos', 'linkln', 'hov']) { if (map.getSource(id)) map.removeSource(id); }
+  for (const id of ['bos', 'linkln-c', 'linkln', 'hov', 'zseg']) { if (map.getLayer(id)) map.removeLayer(id); }
+  for (const id of ['bos', 'linkln', 'hov', 'zseg']) { if (map.getSource(id)) map.removeSource(id); }
   clearCov(); closeSheet(); $('#showRes').hidden = true; pointsUI();
   msg('Tik op de kaart voor grondstation A. Coördinaten (MGRS of graden) kun je ook in het zoekveld typen.');
 }

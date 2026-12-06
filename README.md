@@ -25,7 +25,7 @@ Instellingen: antennehoogte A (m), vlieghoogte B tot 14.500 ft (voet of meter, A
 Het resultaat onderin toont:
 - **oordeel:** vrij zicht, Fresnelzone beperkt, of geblokkeerd door terrein/bomen/een gebouw/een hoogspanningsmast enz., met afstand en hoeveel het boven de zichtlijn uitsteekt;
 - **kerncijfers:** afstand, richting (graden en mil), kleinste marge, minimale vlieghoogte van B, benodigde antennehoogte bij A, vrije-ruimteverlies;
-- **profiel:** terrein, bomen (groen), gebouwen en masten (donkerrood), de zichtlijn (groen, rood waar iets erdoor steekt), de Fresnelzone (oranje, 60%-grens gestippeld), de mast bij A, de drone bij B en de minimale vlieghoogte. Beweeg of tik in het profiel om de waarden op die plek te zien; een oranje stip toont dezelfde plek op de kaart;
+- **profiel:** terrein, bomen (groen), gebouwen en masten (donkerrood), de zichtlijn (groen, rood waar iets erdoor steekt), de Fresnelzone (oranje, 60%-grens gestippeld), de mast bij A, de drone bij B en de minimale vlieghoogte. Beweeg of tik in het profiel om de waarden op die plek te zien; een oranje stip toont dezelfde plek op de kaart. **Inzoomen:** scrollwiel, knijpen of de knoppen −/+, slepen schuift, dubbelklik of "Hele lijn" zoomt uit, "Naar de blokkade" springt naar het knelpunt. De hoogte-as past zich aan het zichtbare stuk aan en het stuk zelf staat oranje op de kaart;
 - **meegeteld:** welke lagen echt geladen zijn. Lukt de OSM-server niet, dan staat dat er vet bij.
 
 ## Hoe de berekening werkt
