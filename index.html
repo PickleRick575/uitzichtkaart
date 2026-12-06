@@ -502,6 +502,8 @@ function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null, obsOn = false) {
 let linkB = null, markerB = null, markerX = null, pickA = false;
 let G = null, pt = null, busy = false, marker = null, readyOk, runId = 0;
 const ready = new Promise(r => readyOk = r);
+// rekenen kan zodra de stijl er is; 'load' wacht ook op de eerste tekenbeurt, en die komt niet in een tabblad op de achtergrond
+map.once('style.load', () => readyOk());
 // De overlays worden als eigen kaarttegels geserveerd (protocol uzk://). Een image-source
 // wordt op 3D-terrein niet altijd volledig getekend; tegels wel.
 const LAY = {bos:null}; // per laag: RGBA-buffer op het analyseraster
