@@ -153,13 +153,14 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
     <div class="row" style="margin:6px 0"><span>Frequentie</span>
       <select id="freq"><option value="0">Alleen zichtlijn</option><option value="0.433">433 MHz</option><option value="0.868">868 MHz</option><option value="1.3">1,3 GHz</option><option value="2.4">2,4 GHz</option><option value="5.8">5,8 GHz</option></select>
     </div>
+    <label class="sl"><span>Boomhoogte <small class="mute">(geschat, waar geen gemeten hoogte is)</small></span><output id="o-tree"></output><input type="range" id="tree" min="0" max="45" step="1">
+      <span class="chips" id="tchips"><button type="button" data-v="10">10 m</button><button type="button" data-v="15">15 m</button><button type="button" data-v="20">20 m</button><button type="button" data-v="25">25 m</button><button type="button" data-v="30">30 m</button></span></label>
     <label class="ck"><input type="checkbox" id="cov"> Dekkingscirkel rond A tonen</label>
     <label class="sl">Straal dekkingscirkel <output id="o-covR"></output><input type="range" id="covR" min="1" max="20" step="1"></label>
     <div id="covInfo" class="mute" hidden><span class="leg"><i style="background:#ffd028"></i>drone heeft zicht op A</span> <span class="leg"><i style="background:#1b2a2a"></i>geen zicht</span><div id="covTxt"></div></div>
   </div>
   <details class="fold" id="inst">
     <summary>Meer instellingen</summary>
-    <label class="sl"><span>Boomhoogte OSM-bos <small class="mute">(waar geen gemeten hoogte is)</small></span><output id="o-tree"></output><input type="range" id="tree" min="0" max="45" step="1"></label>
     <label class="ck"><input type="checkbox" id="useTrees"> Bomen blokkeren de zichtlijn</label>
     <label class="ck"><input type="checkbox" id="useObs"> Gebouwen, masten en torens blokkeren de zichtlijn (OSM)</label>
     <label class="ck"><input type="checkbox" id="showForest"> Bos en obstakels tonen op de kaart</label>
@@ -186,7 +187,7 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
 <script>
 {
 const $ = s => document.querySelector(s);
-const S = {cov:true, covR:5, tree:20, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, useObs:true, antA:10, dH:120, dRef:'agl', dUnit:'ft', freq:0};
+const S = {cov:true, covR:5, tree:18, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, useObs:true, antA:10, dH:120, dRef:'agl', dUnit:'ft', freq:0};
 try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
 const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
@@ -723,11 +724,11 @@ function linkProfile(g) {
     const near = Math.min(d, D - d) < Math.max(1.5 * g.mpp, 10); // eigen cel van A en B telt niet als obstakel
     const tr = !S.useTrees || near ? 0 : g.cov[idx] ? g.chm[idx] : g.tree[idx] && g.forestOK ? S.tree : 0;
     const ob = !S.useObs || near || !g.forestOK ? 0 : g.obs[idx];
-    P.push({d, t, g:demAt(g, x, y), z:demAt(g, x, y) + bulge, th:Math.max(tr, ob), tr, ob, k:ob > tr ? g.obsK[idx] : 0});
+    P.push({d, t, g:demAt(g, x, y), z:demAt(g, x, y) + bulge, th:Math.max(tr, ob), tr, ob, k:ob > tr ? g.obsK[idx] : 0, est:tr > 0 && !g.cov[idx]});
   }
   return {P, D};
 }
-const what = p => p.k ? (p.k === 1 ? 'een gebouw' : 'een ' + KIND[p.k]) + ` (${fmt(p.ob)} m)` : `bomen (${fmt(p.tr)} m)`;
+const what = p => p.k ? (p.k === 1 ? 'een gebouw' : 'een ' + KIND[p.k]) + ` (${fmt(p.ob)} m)` : `bomen (${fmt(p.tr)} m${p.est ? ', geschat' : ''})`;
 function linkUpdate() {
   if (!G || !pt || !linkB) return;
   const {P, D} = linkProfile(G), f = S.freq, gA = P[0].z, gB = P[P.length - 1].z, zA = gA + S.antA, zB = S.dRef === 'amsl' ? S.dH : gB + S.dH;
@@ -773,7 +774,7 @@ function linkUpdate() {
     + (f ? tile('vrije-ruimteverlies', `${fmt(fspl, 1)} dB`) : '');
   // onderregel: wat telt mee
   const cf = lineCov(G);
-  const trees = !S.useTrees ? 'bomen uit' : cf >= 0.999 ? 'gemeten bomen' : G.forestOK ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%) + OSM-bos ${S.tree} m` : `OSM-bos ${S.tree} m hoog`) : loading ? 'bos wordt opgehaald' : '<b>bos niet geladen</b>';
+  const trees = !S.useTrees ? 'bomen uit' : cf >= 0.999 ? 'gemeten bomen' : G.forestOK ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%) + OSM-bos geschat ${S.tree} m` : `OSM-bos, geschat ${S.tree} m hoog (schuif Boomhoogte)`) : loading ? 'bos wordt opgehaald' : '<b>bos niet geladen</b>';
   const obs = !S.useObs ? 'gebouwen uit' : G.forestOK ? `${fmt(G.nB)} gebouwen, ${fmt(G.nP)} masten/torens langs de lijn` : loading ? 'gebouwen worden opgehaald' : '<b>gebouwen en masten niet geladen (server onbereikbaar)</b>';
   const lg = (c, t) => `<span class="lg"><i style="background:${c}"></i>${t}</span>`;
   $('#foot').innerHTML = lg('#b9a27a', 'terrein') + lg('#2f7d4a', 'bomen') + lg('#8c2828', 'gebouw, mast')
@@ -962,7 +963,7 @@ function hover(e) {
   $('#hv-l').setAttribute('x1', xx); $('#hv-l').setAttribute('x2', xx);
   $('#hv-g').setAttribute('cx', xx); $('#hv-g').setAttribute('cy', R.Y(p.z + p.th));
   $('#hv-s').setAttribute('cx', xx); $('#hv-s').setAttribute('cy', R.Y(l));
-  tip.innerHTML = `${dist(p.d)} van A<br>grond ${hFmt(p.g)}${p.th ? ` + ${p.k ? KIND[p.k] : 'bomen'} ${fmt(p.th)} m` : ''}<br>zichtlijn ${hFmt(l)} · <b>${c >= 0 ? 'vrij ' + mF(c) : 'geblokkeerd ' + mF(-c)}</b>`;
+  tip.innerHTML = `${dist(p.d)} van A<br>grond ${hFmt(p.g)}${p.th ? ` + ${p.k ? KIND[p.k] : 'bomen'} ${fmt(p.th)} m${!p.k && p.est ? ' (geschat)' : ''}` : ''}<br>zichtlijn ${hFmt(l)} · <b>${c >= 0 ? 'vrij ' + mF(c) : 'geblokkeerd ' + mF(-c)}</b>`;
   tip.style.display = 'block';
   const tw = tip.offsetWidth;
   tip.style.left = Math.min(Math.max(4, xx + 12 - (xx > r.width * 0.6 ? tw + 24 : 0)), r.width - tw - 4) + 'px';
@@ -1237,10 +1238,15 @@ $('#freq').value = S.freq;
 $('#freq').onchange = e => { S.freq = +e.target.value; save(); update(); };
 
 const SL = {antA:v => fmt(+v, 1) + ' m', tree:v => v + ' m', covR:v => v + ' km'};
+const tchips = () => { for (const b of $('#tchips').children) b.setAttribute('aria-pressed', +b.dataset.v === S.tree); };
+$('#tchips').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  e.preventDefault(); S.tree = +b.dataset.v; $('#tree').value = S.tree; $('#o-tree').textContent = SL.tree(S.tree); tchips(); save(); update();
+};
 for (const k in SL) {
   const inp = $('#' + k), out = $('#o-' + k);
   inp.value = S[k]; out.textContent = SL[k](S[k]);
-  inp.oninput = () => { S[k] = +inp.value; out.textContent = SL[k](S[k]); save(); if (k !== 'covR') update(); };
+  inp.oninput = () => { S[k] = +inp.value; out.textContent = SL[k](S[k]); save(); if (k === 'tree') tchips(); if (k !== 'covR') update(); };
   if (k === 'covR') inp.onchange = coverage;
 }
 for (const k of ['cov', 'useTrees', 'useObs', 'showForest', 'terrain', 'grid']) {
@@ -1254,6 +1260,7 @@ for (const k of ['cov', 'useTrees', 'useObs', 'showForest', 'terrain', 'grid']) 
     update();
   };
 }
+tchips();
 $('#base').value = S.base;
 $('#base').onchange = e => { S.base = e.target.value; save(); gridColor(); for (const k in BASES) map.setLayoutProperty('b_' + k, 'visibility', k === S.base ? 'visible' : 'none'); };
 $('#tog').onclick = () => $('#panel').classList.toggle('dicht');

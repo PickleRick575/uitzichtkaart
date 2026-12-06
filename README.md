@@ -18,7 +18,7 @@ Dat start `python -m http.server` op poort 8765 en opent http://localhost:8765/.
 2. Tik voor de plek van drone B. De berekening start meteen.
 3. Tik opnieuw om B te verplaatsen, of sleep A of B. "Wissel A en B" draait ze om.
 
-Instellingen: antennehoogte A (m), vlieghoogte B tot 14.500 ft (voet of meter, AGL of AMSL) en de frequentie. Hoogte en frequentie wijzigen rekent direct opnieuw, zonder nieuwe data.
+Instellingen: antennehoogte A (m), vlieghoogte B tot 14.500 ft (voet of meter, AGL of AMSL), de frequentie en de **boomhoogte** (0–45 m, snelknoppen 10–30 m). De boomhoogte geldt voor bos waar geen gemeten hoogte is (overal buiten de gebieden uit `boomhoogte.ps1`); blokkeren zulke bomen, dan staat er "geschat" bij. Hoogte en frequentie wijzigen rekent direct opnieuw, zonder nieuwe data.
 
 **Dekkingscirkel:** zodra A gekozen is, kleurt de kaart binnen de ingestelde straal (1–20 km, standaard 5) geel waar de drone op de ingestelde hoogte vrij zicht op A heeft, en donker waar niet. Daarvoor tellen terrein, aardkromming, bomen, gebouwen en masten mee (hele cirkel uit OSM). Hoogte of antenne veranderen rekent de cirkel direct opnieuw. Uit te zetten met "Dekkingscirkel rond A tonen".
 
