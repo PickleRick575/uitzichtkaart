@@ -10,6 +10,18 @@ Webapp om op een 3D-kaart te zien vanaf welke plekken een doel zichtbaar is (of 
 
 Dat start `python -m http.server` op poort 8765 en opent http://localhost:8765/. Een webserver is nodig omdat de pagina tegels en bosdata van andere sites haalt; als `file://` werkt dat niet overal.
 
+## Gemeten boomhoogtes
+
+Per gebied haal je vooraf echte boomhoogtes op (Meta & WRI, ~1 m, CC BY 4.0):
+
+```powershell
+.oomhoogte.ps1 lauterbrunnen "46.58,7.92" 10
+```
+
+Dat schrijft `boom/14/{x}/{y}.png` (grijswaarde = hoogte in m, max van 8×8 bronpixels, ~6–7 m per pixel) en `boom/gebieden.json`. De app tekent die gebieden met een groene stippellijn en gebruikt daar de gemeten hoogte; elders valt hij terug op OSM-bos met één vaste hoogte. In de app geeft "Kopieer opdracht" de juiste regel voor het gekozen punt. Een gebied van 20×20 km kost ongeveer 2 minuten en 5 MB.
+
+Waarom vooraf: de bronbestanden staan op AWS zonder CORS, dus een browser mag ze niet rechtstreeks lezen.
+
 ## Bronnen
 
 - **Kaart en 3D:** MapLibre GL JS 4.7.1 (jsDelivr), met 3D-terrein en heuvelschaduw.

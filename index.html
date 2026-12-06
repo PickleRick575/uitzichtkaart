@@ -109,19 +109,21 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
       <div class="mg" id="p-mgrs"></div>
       <div class="mute" id="p-ll"></div>
       <div class="row"><button type="button" id="copy">Kopieer MGRS</button><button type="button" id="clear">Wissen</button></div>
+      <div id="chmhint" class="mute" hidden style="margin-top:8px;font-size:14px">Hier zijn nog geen gemeten boomhoogtes. Haal ze op met het script in de projectmap: <button type="button" id="chmcopy">Kopieer opdracht</button></div>
     </div>
   </div>
   <div class="leg fold">
     <span><b style="background:#ffd028"></b><span id="lg-vis">zichtbaar</span></span>
     <span><b style="background:#1b2a2a99"></b>niet zichtbaar</span>
-    <span><b style="background:#1f7a4699"></b>bos (OSM)</span>
+    <span><b style="background:#1f7a4699"></b>bos</span>
+    <span><b style="border:2px dashed #12804a;background:none"></b>gemeten boomhoogte</span>
   </div>
   <details class="fold" id="inst">
     <summary>Instellingen</summary>
     <label class="sl">Straal <output id="o-R"></output><input type="range" id="R" min="1" max="25" step="1"></label>
     <label class="sl">Ooghoogte <output id="o-eye"></output><input type="range" id="eye" min="1" max="30" step="0.1"><span class="chips" data-for="eye"><button type="button" data-v="1.7">Staand</button><button type="button" data-v="1">Liggend</button><button type="button" data-v="5">Hoogzit</button><button type="button" data-v="15">Toren</button></span></label>
     <label class="sl"><span>Hoogte van het doel boven de grond</span><output id="o-tgt"></output><input type="range" id="tgt" min="0" max="150" step="1"><span class="chips" data-for="tgt"><button type="button" data-v="0">Grond</button><button type="button" data-v="2">Persoon</button><button type="button" data-v="8">Huis</button><button type="button" data-v="30">Kerktoren</button><button type="button" data-v="60">Mast</button></span></label>
-    <label class="sl">Boomhoogte <output id="o-tree"></output><input type="range" id="tree" min="0" max="45" step="1"></label>
+    <label class="sl"><span>Boomhoogte OSM-bos <small class="mute">(waar geen gemeten hoogte is)</small></span><output id="o-tree"></output><input type="range" id="tree" min="0" max="45" step="1"></label>
     <label class="ck"><input type="checkbox" id="useTrees"> Bos blokkeert het zicht</label>
     <label class="ck"><input type="checkbox" id="showForest"> Bos tonen op de kaart</label>
     <label class="ck"><input type="checkbox" id="terrain"> 3D-reliëf</label>
@@ -130,7 +132,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
       <select id="base"><option value="topo">Topografisch</option><option value="foto">Luchtfoto</option><option value="osm">OpenStreetMap</option></select>
     </div>
   </details>
-  <p class="src fold">Hoogte: <a href="https://mapterhorn.com" target="_blank" rel="noopener">Mapterhorn</a> (Copernicus GLO-30, plus lidar waar beschikbaar), bos: OpenStreetMap via Overpass. Aardkromming en straalbreking zijn meegerekend. Een model, geen garantie.</p>
+  <p class="src fold">Hoogte: <a href="https://mapterhorn.com" target="_blank" rel="noopener">Mapterhorn</a> (Copernicus GLO-30, plus lidar waar beschikbaar), boomhoogte: <a href="https://registry.opendata.aws/dataforgood-fb-forests/" target="_blank" rel="noopener">Meta &amp; WRI</a> (CC BY 4.0) in de gebieden die je ophaalt, elders bos uit OpenStreetMap via Overpass. Aardkromming en straalbreking zijn meegerekend. Een model, geen garantie.</p>
 </aside>
 <div id="read"></div>
 
@@ -249,7 +251,7 @@ async function buildGrid(lng, lat, Rm) {
     for (let gy = gy0; gy < gy1; gy++) for (let gx = gx0; gx < gx1; gx++) dem[(gy - y0) * w + gx - x0] = a[(gy - ty * 512) * 512 + gx - tx * 512];
     progress(++done / jobs.length, `Hoogtedata laden (${done}/${jobs.length} tegels)`);
   }));
-  return {z, mpp, x0, y0, w, h, dem, ox:cx - x0, oy:cy - y0, R:Rm, tree:new Uint8Array(w * h),
+  return {z, mpp, x0, y0, w, h, dem, ox:cx - x0, oy:cy - y0, R:Rm, tree:new Uint8Array(w * h), chm:new Uint8Array(w * h), cov:new Uint8Array(w * h), chmFrac:0,
     srcRes:CIRC * cl / (512 * 2**src),
     bbox:[y2lat(y0 + h, z), x2lon(x0, z), y2lat(y0, z), x2lon(x0 + w, z)]};
 }
@@ -319,8 +321,8 @@ function rasterForest(g, polys) {
 /* ---------- zichtlijnanalyse (radiale sweep) ---------- */
 // Elke straal vanaf het bronpunt houdt de steilste helling tot nu toe bij (terrein + bomen).
 // Een cel is zichtbaar als de lijn naar (grond + hoogte) daar niet onder ligt.
-function viewshed(g, hSrc, hCell, trees) {
-  const {w, h, dem, tree, mpp, ox, oy} = g;
+function viewshed(g, hSrc, hCell, trees, osm) {
+  const {w, h, dem, tree, chm, cov, mpp, ox, oy} = g;
   const bil = (x, y) => {
     const u = Math.min(Math.max(x - 0.5, 0), w - 1.001), v = Math.min(Math.max(y - 0.5, 0), h - 1.001);
     const i = u | 0, j = v | 0, fu = u - i, fv = v - j, p = j * w + i;
@@ -330,7 +332,7 @@ function viewshed(g, hSrc, hCell, trees) {
   const rpx = g.R / mpp, k = (1 - 0.13) / (2 * 6371000);
   const z0 = bil(ox, oy) + hSrc;
   const n = Math.ceil(2 * Math.PI * rpx * 1.5);
-  const tH = trees ? S.tree : 0;
+  const tH = osm ? S.tree : 0;
   for (let a = 0; a < n; a++) {
     const ang = a / n * 2 * Math.PI, dx = Math.cos(ang), dy = Math.sin(ang);
     let maxS = -Infinity;
@@ -339,7 +341,8 @@ function viewshed(g, hSrc, hCell, trees) {
       if (ix < 0 || iy < 0 || ix >= w || iy >= h) break;
       const idx = iy * w + ix, d = t * mpp, gr = bil(x, y) - d * d * k;
       if (vis[idx] !== 2) vis[idx] = (gr + hCell - z0) / d >= maxS ? 2 : 1;
-      const s = (gr + (t >= 1.5 && tree[idx] ? tH : 0) - z0) / d;
+      const th = !trees || t < 1.5 ? 0 : cov[idx] ? chm[idx] : tree[idx] ? tH : 0; // gemeten boomhoogte, anders OSM-bos
+      const s = (gr + th - z0) / d;
       if (s > maxS) maxS = s;
     }
   }
@@ -387,7 +390,7 @@ function setLayer(id, fill) {
 }
 function drawForest() {
   if (!G) return;
-  if (S.showForest) setLayer('bos', i => G.tree[i] ? [31, 122, 70, 170] : null);
+  if (S.showForest) setLayer('bos', i => G.cov[i] ? (G.chm[i] > 2 ? [18, 110, 60, Math.min(220, 60 + G.chm[i] * 6)] : null) : G.tree[i] ? [31, 122, 70, 170] : null);
   else if (map.getLayer('bos')) map.setLayoutProperty('bos', 'visibility', 'none');
 }
 function ring(lng, lat, Rm) {
@@ -487,6 +490,79 @@ function gridUpdate() {
   map.getSource('mg').setData({type:'FeatureCollection', features:S.grid ? gridData() : []});
 }
 
+/* ---------- gemeten boomhoogte (Meta & WRI) ---------- */
+// Tegels gemaakt met tools/boomhoogte.py: boom/14/{x}/{y}.png, grijswaarde = boomhoogte in meters.
+// boom/gebieden.json zegt welke gebieden er zijn; daarbuiten valt de app terug op OSM-bos.
+const CHM_Z = 14;
+let GEB = [];
+const chmCache = new Map();
+const ccv = document.createElement('canvas'); ccv.width = ccv.height = 256;
+const cctx = ccv.getContext('2d', {willReadFrequently:true});
+function chmTile(x, y) {
+  const k = x + '/' + y;
+  if (!chmCache.has(k)) chmCache.set(k, (async () => {
+    const r = await fetch(`boom/${CHM_Z}/${k}.png`);
+    if (!r.ok) return null;
+    const bmp = await createImageBitmap(await r.blob(), {colorSpaceConversion:'none', premultiplyAlpha:'none'});
+    cctx.clearRect(0, 0, 256, 256); cctx.drawImage(bmp, 0, 0);
+    const d = cctx.getImageData(0, 0, 256, 256).data, a = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) a[i] = d[i * 4];
+    return a;
+  })().catch(() => null));
+  return chmCache.get(k);
+}
+async function loadChm(g) {
+  const [s, w, n, e] = g.bbox;
+  const hit = GEB.filter(a => a.bbox[0] < e && a.bbox[2] > w && a.bbox[1] < n && a.bbox[3] > s);
+  if (!hit.length) return;
+  const f = 2**(CHM_Z - g.z); // CHM-pixels per rastercel
+  // alleen tegels binnen zowel het raster als een gebied
+  const W = TS * 2**CHM_Z;
+  let tx0 = Infinity, tx1 = -Infinity, ty0 = Infinity, ty1 = -Infinity;
+  for (const a of hit) {
+    tx0 = Math.min(tx0, Math.floor(Math.max(lon2x(a.bbox[0], CHM_Z), g.x0 * f) / 256));
+    tx1 = Math.max(tx1, Math.floor(Math.min(lon2x(a.bbox[2], CHM_Z), (g.x0 + g.w) * f - 1) / 256));
+    ty0 = Math.min(ty0, Math.floor(Math.max(lat2y(a.bbox[3], CHM_Z), g.y0 * f) / 256));
+    ty1 = Math.max(ty1, Math.floor(Math.min(lat2y(a.bbox[1], CHM_Z), (g.y0 + g.h) * f - 1) / 256));
+  }
+  if (tx1 < tx0 || ty1 < ty0 || (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 1600) return;
+  const tiles = new Map(), jobs = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push(chmTile(tx, ty).then(a => a && tiles.set(tx + '/' + ty, a)));
+  await Promise.all(jobs);
+  if (!tiles.size) return;
+  const step = Math.max(1, Math.floor(f / 2)); // bij grove rasters niet elke CHM-pixel bekijken
+  let inC = 0, cov = 0;
+  const r2 = (g.R / g.mpp)**2;
+  for (let gy = 0; gy < g.h; gy++) {
+    const py0 = Math.floor((g.y0 + gy) * f), py1 = Math.max(py0 + 1, Math.floor((g.y0 + gy + 1) * f));
+    for (let gx = 0; gx < g.w; gx++) {
+      const inside = (gx + 0.5 - g.ox)**2 + (gy + 0.5 - g.oy)**2 <= r2;
+      if (inside) inC++;
+      const px0 = Math.floor((g.x0 + gx) * f), px1 = Math.max(px0 + 1, Math.floor((g.x0 + gx + 1) * f));
+      const t = tiles.get((px0 >> 8) + '/' + (py0 >> 8));
+      if (!t) continue;
+      let m = 0;
+      for (let py = py0; py < py1; py += step) for (let px = px0; px < px1; px += step) {
+        const tt = (px >> 8) === (px0 >> 8) && (py >> 8) === (py0 >> 8) ? t : tiles.get((px >> 8) + '/' + (py >> 8));
+        if (tt) { const v = tt[(py & 255) * 256 + (px & 255)]; if (v > m) m = v; }
+      }
+      const i = gy * g.w + gx;
+      g.cov[i] = 1; g.chm[i] = m;
+      if (inside) cov++;
+    }
+  }
+  g.chmFrac = inC ? cov / inC : 0;
+}
+function drawGeb() {
+  const data = {type:'FeatureCollection', features:GEB.map(a => ({type:'Feature', properties:{naam:a.naam}, geometry:{type:'LineString',
+    coordinates:[[a.bbox[0], a.bbox[1]], [a.bbox[2], a.bbox[1]], [a.bbox[2], a.bbox[3]], [a.bbox[0], a.bbox[3]], [a.bbox[0], a.bbox[1]]]}}))};
+  if (map.getSource('geb')) return map.getSource('geb').setData(data);
+  map.addSource('geb', {type:'geojson', data});
+  map.addLayer({id:'geb', type:'line', source:'geb', paint:{'line-color':'#12804a', 'line-width':2, 'line-dasharray':[3, 2]}});
+  map.addLayer({id:'geb-lab', type:'symbol', source:'geb', layout:{'symbol-placement':'line', 'text-field':['concat', 'boomhoogte: ', ['get', 'naam']], 'text-font':['Open Sans Semibold'], 'text-size':12}, paint:{'text-color':'#0d6b3c', 'text-halo-color':'#ffffffdd', 'text-halo-width':1.6}});
+}
+const gebLoad = fetch('boom/gebieden.json', {cache:'no-cache'}).then(r => r.ok ? r.json() : []).then(j => { GEB = Array.isArray(j) ? j : []; }).catch(() => {});
+
 /* ---------- status ---------- */
 function progress(f, text) {
   $('#bar').style.display = f == null ? 'none' : 'block';
@@ -505,7 +581,7 @@ async function run() {
   if (!pt) return;
   const id = ++runId;
   busy = true;
-  await ready;
+  await ready; await gebLoad;
   const [lng, lat] = pt, Rm = S.R * 1000;
   const el = document.createElement('div'); el.className = 'pin' + (S.mode === 'stand' ? ' stand' : '');
   if (marker) marker.remove();
@@ -520,8 +596,11 @@ async function run() {
     progress(0, 'Hoogtedata laden…');
     const g = await buildGrid(lng, lat, Rm);
     if (id !== runId) return;
+    progress(1, 'Gemeten boomhoogtes laden…');
+    await loadChm(g);
+    if (id !== runId) return;
     G = g; busy = false;
-    if (S.useTrees || S.showForest) {
+    if ((S.useTrees || S.showForest) && g.chmFrac < 0.999) {
       g.forestOK = null; // wordt opgehaald: eerst een kaart zonder bos laten zien
       compute();
       try { rasterForest(g, await forest(g.bbox)); g.forestOK = true; }
@@ -539,13 +618,15 @@ function compute() {
   if (!G) return;
   const t0 = performance.now();
   const doel = S.mode === 'doel';
-  VIS = viewshed(G, doel ? S.tgt : S.eye, doel ? S.eye : S.tgt, S.useTrees && G.forestOK);
+  VIS = viewshed(G, doel ? S.tgt : S.eye, doel ? S.eye : S.tgt, S.useTrees, !!G.forestOK);
   let v = 0, all = 0;
   for (const x of VIS) { if (x) all++; if (x === 2) v++; }
   setLayer('vs', i => VIS[i] === 2 ? [255, 208, 40, 165] : VIS[i] === 1 ? [20, 34, 34, 95] : null);
   const pct = Math.round(v / all * 100), h0 = G.dem[(G.oy | 0) * G.w + (G.ox | 0)];
   $('#big').textContent = doel ? `Zichtbaar vanaf ${pct}% van het gebied` : `Je ziet ${pct}% van het gebied`;
-  const bos = !S.useTrees ? 'zonder bos' : G.forestOK ? `bos ${S.tree} m hoog` : G.forestOK === null ? 'bos wordt nog opgehaald uit OpenStreetMap…' : 'bosdata (Overpass) nu niet bereikbaar, berekend zonder bos: tik later opnieuw';
+  const cf = G.chmFrac, osmTxt = G.forestOK ? `OSM-bos ${S.tree} m hoog` : G.forestOK === null ? 'OSM-bos wordt nog opgehaald…' : G.forestOK === false ? 'OSM-bos nu niet bereikbaar, daar zonder bos' : '';
+  const bos = !S.useTrees ? 'zonder bos' : cf >= 0.999 ? 'gemeten boomhoogtes (Meta, ~1 m)' : cf > 0 ? `gemeten boomhoogtes voor ${Math.round(cf * 100)}%, elders ${osmTxt}` : osmTxt || 'zonder bos';
+  $('#chmhint').hidden = cf >= 0.99;
   progress(null, `${doel ? 'Doel' : 'Standplaats'} op ${fmt(h0)} m · straal ${S.R} km · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (data ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m) · ${bos} · ${fmt(performance.now() - t0)} ms`);
 }
 
@@ -567,6 +648,12 @@ function showRes(text) { const li = document.createElement('li'); li.className =
 map.on('click', e => choose([e.lngLat.lng, e.lngLat.lat]));
 map.on('moveend', () => { if (S.grid) gridUpdate(); });
 $('#clear').onclick = clearAll;
+$('#chmcopy').onclick = async () => {
+  const b = $('#chmcopy'), naam = (toMGRS(pt[0], pt[1], 1) || 'gebied').replace(/\s+/g, '');
+  const cmd = `.\\boomhoogte.ps1 ${naam} "${pt[1].toFixed(5)},${pt[0].toFixed(5)}" ${S.R}`;
+  try { await navigator.clipboard.writeText(cmd); b.textContent = 'Gekopieerd'; } catch { b.textContent = cmd; return; }
+  setTimeout(() => b.textContent = 'Kopieer opdracht', 1500);
+};
 addEventListener('keydown', e => { if (e.key === 'Escape' && pt && document.activeElement.tagName !== 'INPUT') clearAll(); });
 $('#copy').onclick = async () => {
   const b = $('#copy');
@@ -580,7 +667,7 @@ map.on('mousemove', e => {
   const ix = Math.floor(lon2x(e.lngLat.lng, G.z) - G.x0), iy = Math.floor(lat2y(e.lngLat.lat, G.z) - G.y0);
   if (ix < 0 || iy < 0 || ix >= G.w || iy >= G.h || !VIS[iy * G.w + ix]) return (r.style.display = 'none');
   const d = Math.hypot(ix - G.ox, iy - G.oy) * G.mpp / 1000;
-  r.textContent = `${toMGRS(e.lngLat.lng, e.lngLat.lat, 4)} · ${fmt(G.dem[iy * G.w + ix])} m · ${fmt(d, 1)} km · ${VIS[iy * G.w + ix] === 2 ? 'zichtbaar' : 'niet zichtbaar'}${G.tree[iy * G.w + ix] ? ' · bos' : ''}`;
+  r.textContent = `${toMGRS(e.lngLat.lng, e.lngLat.lat, 4)} · ${fmt(G.dem[iy * G.w + ix])} m · ${fmt(d, 1)} km · ${VIS[iy * G.w + ix] === 2 ? 'zichtbaar' : 'niet zichtbaar'}${G.cov[iy * G.w + ix] ? (G.chm[iy * G.w + ix] > 2 ? ` · boom ${G.chm[iy * G.w + ix]} m` : ' · geen bomen') : G.tree[iy * G.w + ix] ? ' · bos (OSM)' : ''}`;
   r.style.display = 'block';
 });
 map.getCanvas().addEventListener('mouseleave', () => $('#read').style.display = 'none');
@@ -673,6 +760,7 @@ $('#gps').onclick = () => {
 
 map.on('load', () => {
   readyOk();
+  gebLoad.then(() => GEB.length && drawGeb());
   gridUpdate();
   try { map.setSky({'sky-color':'#8fb8d8', 'horizon-color':'#dde6ea', 'fog-color':'#e3e9ec', 'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.5}); } catch {}
 });
