@@ -69,7 +69,7 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
 #read{position:fixed;right:12px;top:12px;margin-right:52px;z-index:2;background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 10px;font-size:14px;box-shadow:0 4px 14px #0004;display:none;font-variant-numeric:tabular-nums}
 .pin{width:30px;height:30px;border-radius:50%;background:var(--ab);border:3px solid #fff;box-shadow:0 2px 8px #0008;display:grid;place-items:center;color:#fff;font:700 13px/1 Barlow,sans-serif;cursor:grab}
 .pin.blk{width:16px;height:16px;background:var(--bad);border-width:2px;cursor:default}
-#tog,#showRes{display:none}
+#tog,#showRes,#shSet{display:none}
 /* resultaat onderin */
 #sheet{position:fixed;left:374px;right:12px;bottom:12px;height:min(48vh,440px);z-index:2;background:var(--bg);border-radius:14px;box-shadow:0 8px 30px #0005;display:flex;flex-direction:column;padding:12px 16px 10px;gap:6px}
 #sheet[hidden]{display:none}
@@ -114,6 +114,9 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
   #verdict small{font-size:13px}
   #chartw{min-height:200px}
   #showRes:not([hidden]){display:block}
+  #shSet{display:block;min-height:36px;padding:0 10px;font-size:14px;flex:none}
+  #tog{width:auto;min-width:56px;padding:0 12px}
+  #panel.dicht #tog::after{content:"Instellingen tonen";display:block;font-size:13px;font-weight:600;color:var(--mute);margin-top:2px}
   #read{top:calc(10px + env(safe-area-inset-top));left:10px;right:auto;margin:0}
   .maplibregl-ctrl-top-right{top:env(safe-area-inset-top)}
 }
@@ -173,7 +176,7 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
   <p class="src fold">Hoogte: <a href="https://mapterhorn.com" target="_blank" rel="noopener">Mapterhorn</a> (Copernicus GLO-30, plus lidar waar beschikbaar), boomhoogte: <a href="https://registry.opendata.aws/dataforgood-fb-forests/" target="_blank" rel="noopener">Meta &amp; WRI</a> (CC BY 4.0) in de gebieden die je ophaalt, elders bos, gebouwen en masten uit OpenStreetMap via Overpass. Aardkromming met k = 4/3. Een model, geen garantie.</p>
 </aside>
 <section id="sheet" hidden aria-label="Resultaat zichtlijn">
-  <header><div id="verdict" role="status"></div><button type="button" id="shClose" aria-label="Resultaat sluiten">×</button></header>
+  <header><div id="verdict" role="status"></div><button type="button" id="shSet">Instellingen</button><button type="button" id="shClose" aria-label="Resultaat sluiten">×</button></header>
   <div id="sbar"><i></i></div>
   <div id="tiles"></div>
   <div id="zbar"><button type="button" id="zOut" aria-label="Uitzoomen">−</button><button type="button" id="zIn" aria-label="Inzoomen">+</button><button type="button" id="zFit">Hele lijn</button><button type="button" id="zBlk">Naar de blokkade</button><span id="zInfo"></span></div>
@@ -1131,7 +1134,11 @@ function openSheet() {
   if (innerWidth <= 700) $('#panel').classList.add('dicht');
   requestAnimationFrame(drawProfile);
 }
-function closeSheet() { $('#sheet').hidden = true; $('#showRes').hidden = !RES; unhover(); }
+function closeSheet() {
+  $('#sheet').hidden = true; $('#showRes').hidden = !RES; unhover();
+  $('#panel').classList.remove('dicht'); // op de telefoon: paneel met de instellingen weer open
+}
+$('#shSet').onclick = () => { closeSheet(); $('#panel').scrollTop = 0; requestAnimationFrame(() => $('#antA').closest('.set').scrollIntoView({block:'start'})); };
 $('#shClose').onclick = closeSheet;
 $('#showRes').onclick = openSheet;
 // lijn in beeld brengen als A of B buiten het zichtbare deel valt (het resultaat dekt de onderkant af)
