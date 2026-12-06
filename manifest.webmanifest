@@ -1,7 +1,7 @@
 {
-  "name": "Uitzichtkaart",
-  "short_name": "Uitzicht",
-  "description": "Zichtlijnen over terrein en bos: vanwaar zie ik mijn doel?",
+  "name": "Dronebereik",
+  "short_name": "Dronebereik",
+  "description": "Zichtlijn van grondstation naar drone, over terrein, bomen en gebouwen",
   "lang": "nl",
   "start_url": "./",
   "scope": "./",
