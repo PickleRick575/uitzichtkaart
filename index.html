@@ -63,6 +63,15 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 .pin{width:22px;height:22px;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 2px 8px #0008}
 .pin.stand{background:#17211d}
 #tog{display:none}
+#pinfo{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--chip)}
+#pinfo .mg{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+#pinfo .row{margin-top:6px;flex-wrap:wrap}
+#pinfo button{min-height:36px;padding:0 12px;font-size:15px;background:var(--bg)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1;margin-top:2px}
+.chips button{min-height:32px;padding:0 10px;font-size:14px;font-weight:500;border-radius:16px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#start{font-size:17px;font-weight:600;margin:2px 0}
+#use{margin:6px 0;background:var(--acc);color:#fff}
 @media (max-width:700px){
   #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:55%;border-radius:16px 16px 0 0;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
   #panel.dicht .fold{display:none}
@@ -81,7 +90,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
   <h1>Uitzichtkaart</h1>
   <p class="sub fold">Zichtlijnen over terrein en bos</p>
   <form id="zoek" class="row fold" role="search">
-    <input type="search" id="q" placeholder="Plaats, berg of 46.59, 7.91" aria-label="Zoek een plaats" autocomplete="off">
+    <input type="search" id="q" placeholder="Plaats, berg, MGRS of 46.59, 7.91" aria-label="Zoek een plaats" autocomplete="off">
     <button type="button" id="gps" title="Mijn locatie" aria-label="Mijn locatie">◎</button>
   </form>
   <ul id="res" class="fold"></ul>
@@ -93,7 +102,14 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
   <div id="status">
     <div id="bar"><i></i></div>
     <div id="big"></div>
-    <div id="msg" class="mute">Nog geen punt gekozen.</div>
+    <div id="start">Tik op de kaart om te beginnen</div>
+    <div id="msg" class="mute">Of typ coördinaten in het zoekveld (MGRS of graden): dan wordt dat punt meteen gekozen.</div>
+    <button type="button" id="use" hidden></button>
+    <div id="pinfo" hidden>
+      <div class="mg" id="p-mgrs"></div>
+      <div class="mute" id="p-ll"></div>
+      <div class="row"><button type="button" id="copy">Kopieer MGRS</button><button type="button" id="clear">Wissen</button></div>
+    </div>
   </div>
   <div class="leg fold">
     <span><b style="background:#ffd028"></b><span id="lg-vis">zichtbaar</span></span>
@@ -103,8 +119,8 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
   <details class="fold" id="inst">
     <summary>Instellingen</summary>
     <label class="sl">Straal <output id="o-R"></output><input type="range" id="R" min="1" max="25" step="1"></label>
-    <label class="sl">Ooghoogte <output id="o-eye"></output><input type="range" id="eye" min="1" max="30" step="0.1"></label>
-    <label class="sl"><span>Hoogte van het doel boven de grond</span><output id="o-tgt"></output><input type="range" id="tgt" min="0" max="150" step="1"></label>
+    <label class="sl">Ooghoogte <output id="o-eye"></output><input type="range" id="eye" min="1" max="30" step="0.1"><span class="chips" data-for="eye"><button type="button" data-v="1.7">Staand</button><button type="button" data-v="1">Liggend</button><button type="button" data-v="5">Hoogzit</button><button type="button" data-v="15">Toren</button></span></label>
+    <label class="sl"><span>Hoogte van het doel boven de grond</span><output id="o-tgt"></output><input type="range" id="tgt" min="0" max="150" step="1"><span class="chips" data-for="tgt"><button type="button" data-v="0">Grond</button><button type="button" data-v="2">Persoon</button><button type="button" data-v="8">Huis</button><button type="button" data-v="30">Kerktoren</button><button type="button" data-v="60">Mast</button></span></label>
     <label class="sl">Boomhoogte <output id="o-tree"></output><input type="range" id="tree" min="0" max="45" step="1"></label>
     <label class="ck"><input type="checkbox" id="useTrees"> Bos blokkeert het zicht</label>
     <label class="ck"><input type="checkbox" id="showForest"> Bos tonen op de kaart</label>
@@ -118,6 +134,7 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 <div id="read"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mgrs@2.1.0/dist/mgrs.min.js"></script>
 <script>
 {
 const $ = s => document.querySelector(s);
@@ -125,6 +142,22 @@ const S = {mode:'doel', R:8, eye:1.7, tgt:2, tree:20, useTrees:true, showForest:
 try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
 const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
+
+/* ---------- coördinaten (MGRS) ---------- */
+// MGRS met 1 m nauwkeurigheid, leesbaar gegroepeerd: "32T MS 12345 67890". Buiten 80°Z–84°N bestaat geen MGRS-zone.
+function toMGRS(lng, lat, acc=5) {
+  try {
+    const m = mgrs.forward([lng, lat], acc).match(/^(\d{1,2}[A-Z])([A-Z]{2})(\d*)$/);
+    const h = m[3].length / 2;
+    return `${m[1]} ${m[2]} ${m[3].slice(0, h)} ${m[3].slice(h)}`.trim();
+  } catch { return ''; }
+}
+function fromMGRS(txt) {
+  const t = txt.toUpperCase().replace(/\s+/g, '');
+  if (!/^\d{1,2}[C-HJ-NP-X][A-HJ-NP-Z]{2}(\d\d){0,5}$/.test(t)) return null;
+  try { return mgrs.toPoint(t); } catch { return null; }
+}
+const ll = (lng, lat) => `${fmt(Math.abs(lat), 5)}° ${lat < 0 ? 'Z' : 'N'}, ${fmt(Math.abs(lng), 5)}° ${lng < 0 ? 'W' : 'O'}`;
 
 /* ---------- kaart ---------- */
 const BASES = {
@@ -392,6 +425,10 @@ async function run() {
   marker = new maplibregl.Marker({element:el}).setLngLat(pt).addTo(map);
   ring(lng, lat, Rm);
   $('#big').textContent = '';
+  $('#start').hidden = true; $('#use').hidden = true;
+  $('#pinfo').hidden = false;
+  $('#p-mgrs').textContent = toMGRS(lng, lat) || 'geen MGRS (poolgebied)';
+  $('#p-ll').textContent = ll(lng, lat);
   try {
     progress(0, 'Hoogtedata laden…');
     const g = await buildGrid(lng, lat, Rm);
@@ -426,14 +463,36 @@ function compute() {
 }
 
 /* ---------- invoer ---------- */
-map.on('click', e => { pt = [e.lngLat.lng, e.lngLat.lat]; if (innerWidth <= 700) $('#panel').classList.add('dicht'); run(); });
+function choose(c) {
+  pt = [c[0], c[1]];
+  $('#res').textContent = '';
+  if (innerWidth <= 700) $('#panel').classList.add('dicht');
+  run();
+}
+function clearAll() {
+  runId++; busy = false; pt = null; G = null; VIS = null;
+  if (marker) { marker.remove(); marker = null; }
+  for (const id of ['vs', 'bos', 'ring']) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); }
+  $('#pinfo').hidden = true; $('#start').hidden = false; $('#big').textContent = '';
+  progress(null, 'Of typ coördinaten in het zoekveld (MGRS of graden): dan wordt dat punt meteen gekozen.');
+}
+function showRes(text) { const li = document.createElement('li'); li.className = 'mute'; li.textContent = text; $('#res').append(li); }
+map.on('click', e => choose([e.lngLat.lng, e.lngLat.lat]));
+$('#clear').onclick = clearAll;
+addEventListener('keydown', e => { if (e.key === 'Escape' && pt && document.activeElement.tagName !== 'INPUT') clearAll(); });
+$('#copy').onclick = async () => {
+  const b = $('#copy');
+  try { await navigator.clipboard.writeText($('#p-mgrs').textContent); b.textContent = 'Gekopieerd'; }
+  catch { b.textContent = 'Kopiëren lukt niet'; }
+  setTimeout(() => b.textContent = 'Kopieer MGRS', 1500);
+};
 map.on('mousemove', e => {
   const r = $('#read');
   if (!G || !VIS) return (r.style.display = 'none');
   const ix = Math.floor(lon2x(e.lngLat.lng, G.z) - G.x0), iy = Math.floor(lat2y(e.lngLat.lat, G.z) - G.y0);
   if (ix < 0 || iy < 0 || ix >= G.w || iy >= G.h || !VIS[iy * G.w + ix]) return (r.style.display = 'none');
   const d = Math.hypot(ix - G.ox, iy - G.oy) * G.mpp / 1000;
-  r.textContent = `${fmt(G.dem[iy * G.w + ix])} m · ${fmt(d, 1)} km · ${VIS[iy * G.w + ix] === 2 ? 'zichtbaar' : 'niet zichtbaar'}${G.tree[iy * G.w + ix] ? ' · bos' : ''}`;
+  r.textContent = `${toMGRS(e.lngLat.lng, e.lngLat.lat, 4)} · ${fmt(G.dem[iy * G.w + ix])} m · ${fmt(d, 1)} km · ${VIS[iy * G.w + ix] === 2 ? 'zichtbaar' : 'niet zichtbaar'}${G.tree[iy * G.w + ix] ? ' · bos' : ''}`;
   r.style.display = 'block';
 });
 map.getCanvas().addEventListener('mouseleave', () => $('#read').style.display = 'none');
@@ -453,9 +512,19 @@ const SL = {R:v => v + ' km', eye:v => fmt(+v, 1) + ' m', tgt:v => v + ' m', tre
 for (const k in SL) {
   const inp = $('#' + k), out = $('#o-' + k);
   inp.value = S[k]; out.textContent = SL[k](S[k]);
-  inp.oninput = () => { S[k] = +inp.value; out.textContent = SL[k](S[k]); };
+  inp.oninput = () => { S[k] = +inp.value; out.textContent = SL[k](S[k]); chips(); };
   inp.onchange = () => { save(); if (k === 'R') run(); else if (G && !busy) compute(); };
 }
+function chips() {
+  for (const box of document.querySelectorAll('.chips')) for (const b of box.children) b.setAttribute('aria-pressed', +b.dataset.v === S[box.dataset.for]);
+}
+for (const box of document.querySelectorAll('.chips')) box.onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  e.preventDefault();
+  const k = box.dataset.for; S[k] = +b.dataset.v; $('#' + k).value = S[k]; $('#o-' + k).textContent = SL[k](S[k]);
+  save(); chips(); if (G && !busy) compute();
+};
+chips();
 for (const k of ['useTrees', 'showForest', 'terrain']) {
   const c = $('#' + k); c.checked = S[k];
   c.onchange = async () => {
@@ -476,26 +545,40 @@ $('#zoek').onsubmit = async e => {
   ul.textContent = '';
   if (!q) return;
   const m = q.match(/^\s*(-?\d+(?:[.,]\d+)?)\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)\s*$/);
-  if (m) { map.flyTo({center:[parseFloat(m[2].replace(',', '.')), parseFloat(m[1].replace(',', '.'))], zoom:13}); return; }
+  const mg = fromMGRS(q);
+  const c = mg || (m && [parseFloat(m[2].replace(',', '.')), parseFloat(m[1].replace(',', '.'))]);
+  if (c) {
+    if (Math.abs(c[1]) > 85 || Math.abs(c[0]) > 180) return showRes('Deze coördinaten kloppen niet.');
+    $('#q').blur();
+    map.flyTo({center:c, zoom:Math.max(map.getZoom(), 12.5)});
+    choose(c);
+    return;
+  }
   try {
     const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=nl&q=' + encodeURIComponent(q));
     const js = await r.json();
-    if (!js.length) { const li = document.createElement('li'); li.className = 'mute'; li.textContent = 'Niets gevonden.'; ul.append(li); return; }
+    if (!js.length) return showRes('Niets gevonden. Tip: MGRS typ je als 32T MS 12345 67890.');
     for (const it of js) {
       const li = document.createElement('li'), b = document.createElement('button');
       b.type = 'button'; b.textContent = it.display_name;
-      b.onclick = () => { ul.textContent = ''; map.flyTo({center:[+it.lon, +it.lat], zoom:13, pitch:55}); };
+      b.onclick = () => {
+        ul.textContent = '';
+        const c = [+it.lon, +it.lat], u = $('#use');
+        map.flyTo({center:c, zoom:13, pitch:55});
+        u.textContent = `Kies “${it.name || it.display_name.split(',')[0]}” als ${S.mode === 'doel' ? 'doel' : 'standplaats'}`;
+        u.hidden = false; u.onclick = () => choose(c);
+      };
       li.append(b); ul.append(li);
     }
-  } catch { const li = document.createElement('li'); li.className = 'mute'; li.textContent = 'Zoeken lukt nu niet.'; ul.append(li); }
+  } catch { showRes('Zoeken lukt nu niet.'); }
 };
 $('#gps').onclick = () => {
   if (!navigator.geolocation) return progress(null, 'Locatie is niet beschikbaar in deze browser.');
   progress(null, 'Locatie bepalen…');
   navigator.geolocation.getCurrentPosition(p => {
-    pt = [p.coords.longitude, p.coords.latitude];
-    map.flyTo({center:pt, zoom:13});
-    setMode('stand'); run();
+    const c = [p.coords.longitude, p.coords.latitude];
+    map.flyTo({center:c, zoom:13});
+    setMode('stand'); choose(c);
   }, () => progress(null, 'Locatie kreeg geen toestemming of is niet gevonden.'), {enableHighAccuracy:true, timeout:15000});
 };
 
@@ -504,7 +587,7 @@ map.on('load', () => {
   try { map.setSky({'sky-color':'#8fb8d8', 'horizon-color':'#dde6ea', 'fog-color':'#e3e9ec', 'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.5}); } catch {}
 });
 hint(); setMode(S.mode);
-window.UZK = {map, get G() { return G; }, get VIS() { return VIS; }, run:(lng, lat) => { pt = [lng, lat]; return run(); }};
+window.UZK = {map, toMGRS, fromMGRS, get G() { return G; }, get VIS() { return VIS; }, run:(lng, lat) => { pt = [lng, lat]; return run(); }};
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

@@ -16,7 +16,8 @@ Dat start `python -m http.server` op poort 8765 en opent http://localhost:8765/.
 - **Hoogte (DEM):** Terrarium-tegels van AWS Open Data (`elevation-tiles-prod`), samengesteld uit o.a. SRTM, Copernicus/EU-DEM, en in sommige landen nationale lidar. Analyse op zoom 12–14 (ongeveer 10–30 m per cel).
 - **Bos:** OpenStreetMap (`landuse=forest`, `natural=wood`) via de Overpass API, met één instelbare boomhoogte.
 - **Ondergrond:** OpenTopoMap, Esri World Imagery (luchtfoto), OpenStreetMap.
-- **Zoeken:** Nominatim (OpenStreetMap).
+- **Zoeken:** Nominatim (OpenStreetMap). Coördinaten in MGRS (bv. `32T MS 20444 54204`) of graden (`46.5367, 7.9625`) kiezen het punt meteen.
+- **MGRS:** npm-pakket `mgrs` 2.1.0 (jsDelivr).
 
 ## Hoe de berekening werkt
 
