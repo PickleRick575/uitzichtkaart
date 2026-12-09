@@ -245,7 +245,22 @@ const x2lon = (x, z) => x / (TS * 2**z) * 360 - 180;
 const y2lat = (y, z) => Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y / (TS * 2**z))) / RAD;
 
 /* ---------- hoogtedata ---------- */
-const mtCache = new Map();
+// Download met time-out (bij zwak bereik blijft een verzoek anders eeuwig hangen) en één nieuwe poging.
+// Geeft de blob, of null bij 404.
+async function getBlob(url, ms = 20000, tries = 2) {
+  for (let i = 0; ; i++) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, {signal:ctl.signal});
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`${url.split('/').slice(-3).join('/')} gaf ${r.status}`);
+      return await r.blob();
+    } catch (e) {
+      if (i + 1 >= tries) throw e.name === 'AbortError' ? new Error('verbinding te traag (time-out)') : e;
+    } finally { clearTimeout(t); }
+  }
+}
+const mtCache = new Map(), MT_MAX = innerWidth <= 700 ? 36 : 120; // elke tegel is 1 MB: op de telefoon niet eindeloos bewaren
 const tcv = document.createElement('canvas'); tcv.width = tcv.height = 512;
 const tctx = tcv.getContext('2d', {willReadFrequently:true});
 // Geeft een Float32Array(512*512) met hoogtes; .src is de zoom waar de data echt vandaan komt.
@@ -255,16 +270,16 @@ function mtTile(z, x, y) {
   const key = `${z}/${x}/${y}`;
   if (mtCache.has(key)) return mtCache.get(key);
   const p = (async () => {
-    const r = await fetch(MT_URL.replace('{z}/{x}/{y}', key));
-    if (r.ok) {
-      const bmp = await createImageBitmap(await r.blob(), {colorSpaceConversion:'none', premultiplyAlpha:'none'});
+    const b = await getBlob(MT_URL.replace('{z}/{x}/{y}', key));
+    if (b) {
+      const bmp = await createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'});
       tctx.drawImage(bmp, 0, 0);
       const d = tctx.getImageData(0, 0, 512, 512).data, a = new Float32Array(512 * 512);
       for (let i = 0; i < a.length; i++) a[i] = d[i*4] * 256 + d[i*4+1] + d[i*4+2] / 256 - 32768;
       a.src = z;
       return a;
     }
-    if (r.status !== 404 || z <= MT_MIN) throw new Error(`hoogtetegel ${key} gaf ${r.status}`);
+    if (z <= MT_MIN) throw new Error(`hoogtetegel ${key} ontbreekt`);
     const par = await mtTile(z - 1, x >> 1, y >> 1), a = new Float32Array(512 * 512);
     const ox = (x & 1) * 256, oy = (y & 1) * 256;
     for (let j = 0; j < 512; j++) {
@@ -279,6 +294,7 @@ function mtTile(z, x, y) {
   })();
   mtCache.set(key, p);
   p.catch(() => mtCache.delete(key));
+  while (mtCache.size > MT_MAX) mtCache.delete(mtCache.keys().next().value); // oudste eruit
   return p;
 }
 
@@ -644,18 +660,23 @@ const ccv = document.createElement('canvas'); ccv.width = ccv.height = 256;
 const cctx = ccv.getContext('2d', {willReadFrequently:true});
 function chmTile(x, y) {
   const k = x + '/' + y;
-  if (!chmCache.has(k)) chmCache.set(k, (async () => {
-    const r = await fetch(`boom/${CHM_Z}/${k}.png`);
-    if (!r.ok) return null;
-    const bmp = await createImageBitmap(await r.blob(), {colorSpaceConversion:'none', premultiplyAlpha:'none'});
-    cctx.clearRect(0, 0, 256, 256); cctx.drawImage(bmp, 0, 0);
-    const d = cctx.getImageData(0, 0, 256, 256).data, a = new Uint8Array(65536);
-    for (let i = 0; i < 65536; i++) a[i] = d[i * 4];
-    return a;
-  })().catch(() => null));
-  return chmCache.get(k);
+  if (!chmCache.has(k)) {
+    const p = (async () => {
+      const b = await getBlob(`boom/${CHM_Z}/${k}.png`, 8000);
+      if (!b) return null;
+      const bmp = await createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'});
+      cctx.clearRect(0, 0, 256, 256); cctx.drawImage(bmp, 0, 0);
+      const d = cctx.getImageData(0, 0, 256, 256).data, a = new Uint8Array(65536);
+      for (let i = 0; i < 65536; i++) a[i] = d[i * 4];
+      return a;
+    })();
+    chmCache.set(k, p);
+    p.catch(() => chmCache.delete(k)); // mislukt (time-out): een volgende keer opnieuw proberen
+  }
+  return chmCache.get(k).catch(() => false); // false = mislukt, null = hier geen tegel
 }
-async function loadChm(g) {
+// Hooguit 8 tegels tegelijk, en na 25 s door met wat er is: waar geen tegel is, telt het OSM-bos met de geschatte hoogte.
+async function loadChm(g, prog = () => {}) {
   const [s, w, n, e] = g.bbox;
   const hit = GEB.filter(a => a.bbox[0] < e && a.bbox[2] > w && a.bbox[1] < n && a.bbox[3] > s);
   if (!hit.length) return;
@@ -670,20 +691,37 @@ async function loadChm(g) {
     ty1 = Math.max(ty1, Math.floor(Math.min(lat2y(a.bbox[1], CHM_Z), (g.y0 + g.h) * f - 1) / 256));
   }
   if (tx1 < tx0 || ty1 < ty0 || (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 1600) return;
-  const tiles = new Map(), jobs = [];
-  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push(chmTile(tx, ty).then(a => a && tiles.set(tx + '/' + ty, a)));
-  await Promise.all(jobs);
-  if (!tiles.size) return;
+  const nx = tx1 - tx0 + 1, ny = ty1 - ty0 + 1, T = new Array(nx * ny), list = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) list.push([tx, ty]);
+  let next = 0, done = 0, got = 0, fail = 0, over = false;
+  const worker = async () => {
+    while (next < list.length && !over) {
+      const [tx, ty] = list[next++], a = await chmTile(tx, ty);
+      if (over) return;
+      if (a) { T[(ty - ty0) * nx + tx - tx0] = a; got++; } else if (a === false) fail++;
+      prog(++done / list.length, `Gemeten boomhoogtes laden (${done}/${list.length} tegels)`);
+    }
+  };
+  await Promise.race([Promise.all(Array.from({length:Math.min(8, list.length)}, worker)), new Promise(r => setTimeout(r, 25000))]);
+  over = true;
+  g.chmMiss = list.length - done + fail; // mislukt of niet op tijd geladen
+  if (!got) return;
+  const tile = (px, py) => { const x = (px >> 8) - tx0, y = (py >> 8) - ty0; return x >= 0 && x < nx && y >= 0 && y < ny ? T[y * nx + x] : undefined; };
   const step = Math.max(1, Math.floor(f / 2)); // bij grove rasters niet elke CHM-pixel bekijken
-  for (let gy = 0; gy < g.h; gy++) {
+  // alleen de cellen die onder de tegels vallen
+  const gx0 = Math.max(0, Math.floor(tx0 * 256 / f) - g.x0), gx1 = Math.min(g.w, Math.ceil((tx1 + 1) * 256 / f) - g.x0);
+  const gy0 = Math.max(0, Math.floor(ty0 * 256 / f) - g.y0), gy1 = Math.min(g.h, Math.ceil((ty1 + 1) * 256 / f) - g.y0);
+  let t0 = performance.now();
+  for (let gy = gy0; gy < gy1; gy++) {
+    if (performance.now() - t0 > 60) { await new Promise(r => setTimeout(r)); t0 = performance.now(); } // scherm laten bijwerken
     const py0 = Math.floor((g.y0 + gy) * f), py1 = Math.max(py0 + 1, Math.floor((g.y0 + gy + 1) * f));
-    for (let gx = 0; gx < g.w; gx++) {
+    for (let gx = gx0; gx < gx1; gx++) {
       const px0 = Math.floor((g.x0 + gx) * f), px1 = Math.max(px0 + 1, Math.floor((g.x0 + gx + 1) * f));
-      const t = tiles.get((px0 >> 8) + '/' + (py0 >> 8));
+      const t = tile(px0, py0);
       if (!t) continue;
       let m = 0;
       for (let py = py0; py < py1; py += step) for (let px = px0; px < px1; px += step) {
-        const tt = (px >> 8) === (px0 >> 8) && (py >> 8) === (py0 >> 8) ? t : tiles.get((px >> 8) + '/' + (py >> 8));
+        const tt = (px >> 8) === (px0 >> 8) && (py >> 8) === (py0 >> 8) ? t : tile(px, py);
         if (tt) { const v = tt[(py & 255) * 256 + (px & 255)]; if (v > m) m = v; }
       }
       const i = gy * g.w + gx;
@@ -699,7 +737,7 @@ function drawGeb() {
   map.addLayer({id:'geb', type:'line', source:'geb', paint:{'line-color':'#12804a', 'line-width':2, 'line-dasharray':[3, 2]}});
   map.addLayer({id:'geb-lab', type:'symbol', source:'geb', layout:{'symbol-placement':'line', 'text-field':['concat', 'boomhoogte: ', ['get', 'naam']], 'text-font':['Open Sans Semibold'], 'text-size':12}, paint:{'text-color':'#0d6b3c', 'text-halo-color':'#ffffffdd', 'text-halo-width':1.6}});
 }
-const gebLoad = fetch('boom/gebieden.json', {cache:'no-cache'}).then(r => r.ok ? r.json() : []).then(j => { GEB = Array.isArray(j) ? j : []; }).catch(() => {});
+const gebLoad = fetch('boom/gebieden.json', {cache:'no-cache', signal:AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined}).then(r => r.ok ? r.json() : []).then(j => { GEB = Array.isArray(j) ? j : []; }).catch(() => {});
 
 /* ---------- zichtlijn van grondstation A naar drone B ---------- */
 // Profiel van A naar B door het raster: terrein (bilineair) + bomen + gebouwen en masten, met de bolling van de aarde
@@ -784,7 +822,7 @@ function linkUpdate() {
   const lg = (c, t) => `<span class="lg"><i style="background:${c}"></i>${t}</span>`;
   $('#foot').innerHTML = lg('#b9a27a', 'terrein') + lg('#2f7d4a', 'bomen') + lg('#8c2828', 'gebouw, mast')
     + lg(clear ? 'var(--ok)' : 'var(--bad)', 'zichtlijn') + (f ? lg('#f59e0b66', 'Fresnelzone') : '')
-    + `<span>Meegeteld: terrein, ${trees}, ${obs} · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (hoogtedata ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m)</span>`
+    + `<span>Meegeteld: terrein, ${trees}${G.chmMiss ? ` (${G.chmMiss} boomtegels niet geladen: traag netwerk)` : ''}, ${obs} · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (hoogtedata ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m)</span>`
     + (S.useTrees && cf < 0.99 ? '<button type="button" id="chmcopy" title="Opdracht om gemeten boomhoogtes voor dit gebied op te halen">Boomhoogtes ophalen</button>' : '');
   const cc = $('#chmcopy');
   if (cc) cc.onclick = async () => {
@@ -1062,7 +1100,7 @@ async function coverage() {
     const g = await buildCircle(A, Rm, (f, t) => id === covId && covMsg(`Dekking: ${t.toLowerCase()}`));
     if (id !== covId) return;
     covMsg('Dekking: gemeten boomhoogtes laden…');
-    await loadChm(g);
+    await loadChm(g, (f, t) => id === covId && covMsg(`Dekking: ${t.toLowerCase()}`));
     if (id !== covId) return;
     GC = g; g.forestOK = null; covDraw(); // eerst terrein en gemeten bomen
     try { const o = await osmArea(g); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
@@ -1080,7 +1118,8 @@ function covDraw() {
   for (const x of vis) { if (x) all++; if (x === 2) v++; }
   setLayer('vs', i => vis[i] === 2 ? [255, 208, 40, 150] : vis[i] === 1 ? [20, 34, 34, 105] : null, g);
   const extra = g.forestOK === null ? ' Bos, gebouwen en masten worden nog opgehaald…' : g.forestOK === false ? ' Bos, gebouwen en masten (OSM) niet bereikbaar: alleen terrein en gemeten bomen.' : '';
-  covMsg(`Drone op ${hFmt(S.dH)} ${S.dRef.toUpperCase()} heeft zicht op A boven ${Math.round(v / all * 100)}% van de cirkel (${S.covR} km).${extra}`);
+  const miss = g.chmMiss ? ` ${g.chmMiss} boomtegels niet geladen (traag netwerk).` : '';
+  covMsg(`Drone op ${hFmt(S.dH)} ${S.dRef.toUpperCase()} heeft zicht op A boven ${Math.round(v / all * 100)}% van de cirkel (${S.covR} km).${extra}${miss}`);
 }
 const covSoon = () => { clearTimeout(covT); covT = setTimeout(covDraw, 150); };
 
@@ -1165,8 +1204,8 @@ async function calc() {
     progress(0, 'Hoogtedata laden…');
     const g = await buildGrid(pt, linkB);
     if (id !== runId) return;
-    progress(1, 'Gemeten boomhoogtes laden…');
-    await loadChm(g);
+    progress(0, 'Gemeten boomhoogtes laden…');
+    await loadChm(g, (f, t) => id === runId && progress(f, t));
     if (id !== runId) return;
     G = g; busy = false;
     const wantForest = (S.useTrees || S.showForest) && lineCov(g) < 0.999;
