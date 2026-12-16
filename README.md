@@ -39,20 +39,40 @@ Rond de lijn A–B wordt een raster gemaakt (zo fijn als de hoogtedata toelaat, 
 Per gebied haal je vooraf echte boomhoogtes op (Meta & WRI, ~1 m, CC BY 4.0):
 
 ```powershell
-.oomhoogte.ps1 lauterbrunnen "46.58,7.92" 10
+.\boomhoogte.ps1 lauterbrunnen "46.58,7.92" 10
 ```
 
 Dat schrijft `boom/14/{x}/{y}.png` (grijswaarde = hoogte in m, max van 8×8 bronpixels, ~6–7 m per pixel) en `boom/gebieden.json`. De app tekent die gebieden met een groene stippellijn en gebruikt daar de gemeten hoogte; elders valt hij terug op OSM-bos met één vaste hoogte. In de app geeft "Boomhoogtes ophalen" (onder het profiel) de juiste regel voor de lijn A–B. Een gebied van 20×20 km kost ongeveer 2 minuten en 5 MB.
 
 Waarom vooraf: de bronbestanden staan op AWS zonder CORS, dus een browser mag ze niet rechtstreeks lezen.
 
+## Offline pakketten
+
+Met een pakket rekent de app zonder internet: hoogtes en obstakels komen dan van het toestel zelf in plaats van van Mapterhorn en Overpass. Een pakket is een of meer `.pmtiles`-bestanden:
+
+- `<naam>-terrein.pmtiles`: grondhoogte, Terrarium-gecodeerd (512 px), afgerond op 0,25 m;
+- `<naam>-obstakels.pmtiles`: gemeten obstakels op ~6 m (pixelzoom 14), rood = hoogte in m, groen = soort (0 bomen, 1 gebouw, 11 onbekend).
+
+Maken (eenmalig `pip install numpy rasterio pmtiles pillow`):
+
+```powershell
+python tools\pakket.py utrecht --punt 52.09,5.12 --straal 15
+python tools\pakket.py nederland --land NL
+```
+
+Bronnen nu: terrein uit Copernicus GLO-30 (30 m, wereldwijd, van AWS Open Data; ook eigen GeoTIFF's zoals AHN, die erover heen gaan) en bomen uit Meta & WRI. De bestanden komen in `pakketten/` (staat niet in git). Een gebied van 15×10 km is ongeveer 3 MB.
+
+In de app: **Offline pakketten → Bestand kiezen** (of een adres invullen). De app bewaart ze in zijn eigen opslag (OPFS; vraagt de browser om ze niet op te ruimen) en tekent hun gebied met een paarse stippellijn. Binnen dat gebied gebruikt hij alleen het pakket; fijner dan het pakket wordt opgeschaald. **Geen internet gebruiken** slaat alle online bronnen over, zodat er bij zwak bereik niet op time-outs gewacht wordt. Ook de app zelf (MapLibre, MGRS, PMTiles en het lettertype staan in `lib/` en `fonts/`) werkt na één bezoek zonder internet.
+
+Nog niet offline: de ondergrondkaart (komt van internet; zonder bereik zie je alleen het reliëf), en gebouwen en masten (die komen nog uit OSM; een pakket met AHN-hoogtes, dat gebouwen meteen meemeet, volgt).
+
 ## Bronnen
 
-- **Kaart en 3D:** MapLibre GL JS 4.7.1 (jsDelivr), met 3D-terrein en heuvelschaduw.
+- **Kaart en 3D:** MapLibre GL JS 4.7.1 (in `lib/`), met 3D-terrein en heuvelschaduw. Offline pakketten via PMTiles 4.5 (`lib/pmtiles.js`).
 - **Hoogte (DEM):** Mapterhorn-tegels (Terrarium-codering, 512 px): wereldwijd Copernicus GLO-30, in veel Europese landen fijner uit nationale lidar (Zwitserland tot ~1,6 m). Ontbreekt een fijne tegel, dan wordt de grovere opgeschaald.
 - **Bos:** OpenStreetMap (`landuse=forest`, `natural=wood`) via de Overpass API in het hele raster, met één instelbare boomhoogte.
 - **Gebouwen en masten:** ook uit OpenStreetMap via Overpass, alleen in een strook van enkele tientallen meters langs de lijn: gebouwen, hoogspanningsmasten en -palen, zendmasten, torens, schoorstenen, watertorens, silo's, windturbines en kabelbaanmasten. Hoogte uit de tag `height`, anders uit `building:levels` (3 m per verdieping + 2 m dak), anders een vaste waarde per soort (woonhuis 8 m, kerk 20 m, hoogspanningsmast 35 m, zendmast 40 m, windturbine 150 m). Masten tellen als één massieve rastercel; draden tussen masten tellen niet mee. Gebouwen kleiner dan een rastercel kunnen wegvallen.
 - **Overpass-servers:** in Zwitserland eerst `overpass.osm.ch` (snel), daarna `overpass-api.de`, `maps.mail.ru` en nog twee reserves. Lukt geen enkele, dan meldt de app dat bos/gebouwen niet zijn meegeteld (onder "Meegeteld" in het resultaat).
 - **Ondergrond:** OpenTopoMap, Esri World Imagery (luchtfoto), OpenStreetMap.
 - **Zoeken:** Nominatim (OpenStreetMap). Coördinaten in MGRS (bv. `32T MS 20444 54204`) of graden (`46.5367, 7.9625`) kiezen het punt meteen.
-- **MGRS:** npm-pakket `mgrs` 2.1.0 (jsDelivr). Het raster (100 km, 10 km, 1 km of 100 m, afhankelijk van de zoom) wordt zelf uit UTM berekend; labels met lettertypen van demotiles.maplibre.org.
+- **MGRS:** npm-pakket `mgrs` 2.1.0 (in `lib/`). Het raster (100 km, 10 km, 1 km of 100 m, afhankelijk van de zoom) wordt zelf uit UTM berekend; labels in Noto Sans Medium (`fonts/`, SIL Open Font License, uit protomaps/basemaps-assets).

@@ -10,9 +10,9 @@
 <meta name="apple-mobile-web-app-title" content="Dronebereik">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="lib/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
 <style>
 /* VOICE  nuchter veldwerktuig, zoals een topografische kaart met een notitieblok ernaast
    IDEA   kaart vult alles; links het notitieblok met A, B en de hoogtes; onderin het dwarsprofiel
@@ -65,6 +65,15 @@ select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px 
 details{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
 summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:center}
 .src{font-size:13px;color:var(--mute);margin:10px 0 0}
+#pkList{list-style:none;margin:4px 0 8px;padding:0;display:grid;gap:6px}
+#pkList li{background:var(--chip);border-radius:10px;padding:6px 10px;display:grid;grid-template-columns:1fr auto;gap:0 8px;align-items:center}
+#pkList li b{font-weight:700}
+#pkList li span{font-size:13px;color:var(--mute);grid-column:1}
+#pkList li button{grid-row:1/3;grid-column:2;min-height:34px;padding:0 10px;font-size:14px;background:var(--bg)}
+.pkbtn{display:inline-flex;align-items:center;font-weight:600;border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer;background:var(--chip)}
+#pkUrlF input{flex:1;font:inherit;font-size:16px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--sh);color:var(--ink);min-height:44px}
+#pkMsg{font-size:14px;margin:6px 0;min-height:20px}
+#pakk p{font-size:14px;margin:2px 0 6px}
 .src a{color:inherit}
 #read{position:fixed;right:12px;top:12px;margin-right:52px;z-index:2;background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 10px;font-size:14px;box-shadow:0 4px 14px #0004;display:none;font-variant-numeric:tabular-nums}
 .pin{width:30px;height:30px;border-radius:50%;background:var(--ab);border:3px solid #fff;box-shadow:0 2px 8px #0008;display:grid;place-items:center;color:#fff;font:700 13px/1 Barlow,sans-serif;cursor:grab}
@@ -173,6 +182,15 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
       <select id="base"><option value="topo">Topografisch</option><option value="foto">Luchtfoto</option><option value="osm">OpenStreetMap</option></select>
     </div>
   </details>
+  <details class="fold" id="pakk">
+    <summary>Offline pakketten&nbsp;<span id="pkCount" class="mute"></span></summary>
+    <p class="mute">Met een pakket rekent de app zonder internet: hoogtes en obstakels komen dan van dit toestel. Pakketten maak je met <code>tools/pakket.py</code>.</p>
+    <ul id="pkList"></ul>
+    <div class="row" style="flex-wrap:wrap"><label class="pkbtn"><input type="file" id="pkFile" multiple hidden>Bestand kiezen…</label><span class="mute" id="pkUse" style="font-size:13px"></span></div>
+    <form id="pkUrlF" class="row" style="margin-top:6px"><input type="url" id="pkUrl" placeholder="of adres van een .pmtiles-bestand" aria-label="Adres van een pakket"><button>Ophalen</button></form>
+    <div id="pkMsg" class="mute" role="status"></div>
+    <label class="ck"><input type="checkbox" id="offline"> Geen internet gebruiken, alleen pakketten</label>
+  </details>
   <p class="src fold">Hoogte: <a href="https://mapterhorn.com" target="_blank" rel="noopener">Mapterhorn</a> (Copernicus GLO-30, plus lidar waar beschikbaar), boomhoogte: <a href="https://registry.opendata.aws/dataforgood-fb-forests/" target="_blank" rel="noopener">Meta &amp; WRI</a> (CC BY 4.0) in de gebieden die je ophaalt, elders bos, gebouwen en masten uit OpenStreetMap via Overpass. Aardkromming met k = 4/3. Een model, geen garantie.</p>
 </aside>
 <section id="sheet" hidden aria-label="Resultaat zichtlijn">
@@ -185,12 +203,13 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
 </section>
 <div id="read"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/mgrs@2.1.0/dist/mgrs.min.js"></script>
+<script src="lib/maplibre-gl.js"></script>
+<script src="lib/mgrs.min.js"></script>
+<script src="lib/pmtiles.js"></script>
 <script>
 {
 const $ = s => document.querySelector(s);
-const S = {cov:true, covR:5, tree:18, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, useObs:true, antA:10, dH:120, dRef:'agl', dUnit:'ft', freq:0};
+const S = {cov:true, covR:5, tree:18, useTrees:true, showForest:false, terrain:true, base:'topo', grid:true, useObs:true, antA:10, dH:120, dRef:'agl', dUnit:'ft', freq:0, offline:false};
 try { Object.assign(S, JSON.parse(localStorage.getItem('uzk') || '{}')); } catch {}
 const save = () => { try { localStorage.setItem('uzk', JSON.stringify(S)); } catch {} };
 const fmt = (n, d=0) => n.toLocaleString('nl-NL', {maximumFractionDigits:d, minimumFractionDigits:d});
@@ -223,16 +242,30 @@ const BASES = {
 // Mapterhorn: open hoogtetegels (Terrarium-codering, 512 px). Wereldwijd tot zoom 12 (Copernicus GLO-30),
 // in veel Europese landen veel fijner uit nationale lidar (Zwitserland tot zoom 17).
 const MT_URL = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp', MT_MIN = 12;
-const style = {version:8, sources:{}, layers:[], glyphs:'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf'};
+const style = {version:8, sources:{}, layers:[], glyphs:location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + 'fonts/{fontstack}/{range}.pbf'};
 for (const k in BASES) {
   style.sources['b_'+k] = {type:'raster', tiles:BASES[k].tiles, tileSize:256, maxzoom:BASES[k].max, attribution:BASES[k].attr};
   style.layers.push({id:'b_'+k, type:'raster', source:'b_'+k, layout:{visibility:k === S.base ? 'visible' : 'none'}});
 }
-const demSrc = {type:'raster-dem', tiles:[MT_URL], tileSize:512, maxzoom:MT_MIN, encoding:'terrarium', attribution:'Hoogte: <a href="https://mapterhorn.com/attribution">© Mapterhorn</a>'};
+const demSrc = {type:'raster-dem', tiles:['uzkt://{z}/{x}/{y}'], tileSize:512, maxzoom:MT_MIN, encoding:'terrarium', attribution:'Hoogte: <a href="https://mapterhorn.com/attribution">© Mapterhorn</a>'};
 style.sources.dem = demSrc; style.sources.dem2 = {...demSrc};
 style.layers.push({id:'shade', type:'hillshade', source:'dem2', paint:{'hillshade-exaggeration':0.3, 'hillshade-shadow-color':'#22322c'}});
 if (S.terrain) style.terrain = {source:'dem', exaggeration:1};
 
+// Hoogtetegels voor reliëf en schaduw: uit een pakket als dat er is, anders van Mapterhorn
+maplibregl.addProtocol('uzkt', async (params, ctl) => {
+  const [z, x, y] = params.url.match(/(\d+)\/(\d+)\/(\d+)/).slice(1).map(Number);
+  await pkLoaded;
+  const pk = pkFind('terrein', z, x, y);
+  if (pk) {
+    if (z <= pk.maxz) { const r = await pk.pm.getZxy(z, x, y); if (r) return {data:r.data}; }
+    return {data:await terrariumPng(await mtTile(z, x, y))}; // fijner dan het pakket, of zee: zelf maken
+  }
+  if (!netOK()) throw new Error('offline');
+  const r = await fetch(MT_URL.replace('{z}/{x}/{y}', `${z}/${x}/${y}`), {signal:ctl && ctl.signal});
+  if (!r.ok) throw new Error('hoogtetegel ' + r.status);
+  return {data:await r.arrayBuffer()};
+});
 const map = new maplibregl.Map({container:'map', style, center:[5.39, 52.10], zoom:10, pitch:45, bearing:0, maxPitch:80, hash:'pos', attributionControl:{compact:true}});
 map.addControl(new maplibregl.NavigationControl({visualizePitch:true}), 'top-right');
 map.addControl(new maplibregl.ScaleControl({unit:'metric'}), 'bottom-left');
@@ -243,6 +276,179 @@ const lon2x = (lon, z) => (lon + 180) / 360 * TS * 2**z;
 const lat2y = (lat, z) => { const s = Math.sin(lat * RAD); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TS * 2**z; };
 const x2lon = (x, z) => x / (TS * 2**z) * 360 - 180;
 const y2lat = (y, z) => Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y / (TS * 2**z))) / RAD;
+
+/* ---------- offline pakketten (PMTiles) ---------- */
+// Een pakket bestaat uit .pmtiles-bestanden van tools/pakket.py, elk met één rol (metadata uzk.rol): terrein of
+// obstakels. Ze staan in het eigen opslaggebied van de browser (OPFS), zodat ze zonder internet te lezen zijn.
+const PK = []; // geopende bestanden
+const netOK = () => !S.offline && navigator.onLine !== false;
+const hasOPFS = !!(navigator.storage && navigator.storage.getDirectory);
+const opfs = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('pakketten', {create:true});
+// welke bestanden helemaal zijn opgeslagen (een afgebroken download telt niet)
+const pkDone = () => { try { return JSON.parse(localStorage.getItem('uzkPk') || '{}'); } catch { return {}; } };
+const pkMark = (name, v) => { const d = pkDone(); if (v) d[name] = v; else delete d[name]; try { localStorage.setItem('uzkPk', JSON.stringify(d)); } catch {} };
+async function pkOpen(file) {
+  const pm = new pmtiles.PMTiles(new pmtiles.FileSource(file));
+  const h = await pm.getHeader(), m = (await pm.getMetadata()) || {}, u = m.uzk || {};
+  if (!['terrein', 'obstakels'].includes(u.rol)) throw new Error('dit is geen pakket voor Dronebereik');
+  if ((u.versie || 1) > 1) throw new Error('pakket is te nieuw voor deze versie van de app');
+  return {name:file.name, rol:u.rol, pakket:u.pakket || file.name.replace(/\.pmtiles$/i, ''), pm, gebouwen:!!u.gebouwen,
+    bbox:[h.minLon, h.minLat, h.maxLon, h.maxLat], minz:h.minZoom, maxz:h.maxZoom, size:file.size, attr:m.attribution || '', datum:u.datum || ''};
+}
+// tegelbereik van een pakket op zoom z (zelfde afronding als tools/pakket.py)
+function pkRange(p, z) {
+  const [w, s, e, n] = p.bbox, f = 1 / TS, m = 2**z - 1;
+  return [Math.floor(lon2x(w, z) * f), Math.floor(lat2y(n, z) * f), Math.min(m, Math.floor(lon2x(e, z) * f)), Math.min(m, Math.floor(lat2y(s, z) * f))];
+}
+// pakket met deze rol dat tegel z/x/y dekt (op een fijnere zoom dan het pakket: via de oudertegel)
+function pkFind(rol, z, x, y) {
+  for (const p of PK) {
+    if (p.rol !== rol || z < p.minz) continue;
+    const zz = Math.min(z, p.maxz), sh = z - zz, r = pkRange(p, zz), tx = x >> sh, ty = y >> sh;
+    if (tx >= r[0] && tx <= r[2] && ty >= r[1] && ty <= r[3]) return p;
+  }
+  return null;
+}
+const pkHits = bb => PK.filter(p => p.bbox[0] < bb[3] && p.bbox[2] > bb[1] && p.bbox[1] < bb[2] && p.bbox[3] > bb[0]); // bb = [z, w, n, o] zoals g.bbox
+function pkSort() { PK.sort((a, b) => b.maxz - a.maxz); } // fijnste eerst
+async function pkLoadAll() {
+  if (!hasOPFS) return;
+  try {
+    const dir = await opfs(), done = pkDone();
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind !== 'file') continue;
+      if (!done[name]) { await dir.removeEntry(name).catch(() => {}); continue; } // afgebroken opslag
+      try { PK.push(await pkOpen(await h.getFile())); } catch (e) { console.warn('pakket', name, e); }
+    }
+  } catch (e) { console.warn('pakketten', e); }
+  pkSort();
+}
+const pkLoaded = pkLoadAll();
+// Wegschrijven in stukken: met createWritable, en anders (oudere Safari) via een worker met een sync-handle.
+const PK_WORKER = `let ah, pos = 0;
+onmessage = async ({data:d}) => {
+  try {
+    if (d.open) { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('pakketten', {create:true});
+      ah = await (await dir.getFileHandle(d.open, {create:true})).createSyncAccessHandle(); ah.truncate(0); pos = 0; }
+    else if (d.chunk) pos += ah.write(new Uint8Array(d.chunk), {at:pos});
+    else if (d.close) { ah.flush(); ah.close(); ah = null; }
+    postMessage({ok:1});
+  } catch (e) { postMessage({err:String((e && e.message) || e)}); }
+};`;
+async function pkStore(name, stream, prog) {
+  try { if (navigator.storage.persist) await navigator.storage.persist(); } catch {} // vraag om niet op te ruimen
+  pkMark(name, null);
+  const dir = await opfs(), fh = await dir.getFileHandle(name, {create:true}), rd = stream.getReader();
+  let n = 0;
+  if (fh.createWritable) {
+    const w = await fh.createWritable();
+    try { for (;;) { const {done, value} = await rd.read(); if (done) break; await w.write(value); n += value.length; prog(n); } await w.close(); }
+    catch (e) { try { await w.abort(); } catch {} throw e; }
+  } else {
+    const wk = new Worker(URL.createObjectURL(new Blob([PK_WORKER], {type:'text/javascript'})));
+    const call = (msg, tr) => new Promise((ok, ko) => { wk.onmessage = e => e.data.err ? ko(new Error(e.data.err)) : ok(); wk.postMessage(msg, tr || []); });
+    try {
+      await call({open:name});
+      for (;;) { const {done, value} = await rd.read(); if (done) break; const b = value.slice().buffer; await call({chunk:b}, [b]); n += value.length; prog(n); }
+      await call({close:1});
+    } finally { wk.terminate(); }
+  }
+  pkMark(name, n || 1);
+  return pkOpen(await fh.getFile());
+}
+function pkAdd(p) {
+  for (let i = PK.length - 1; i >= 0; i--) if (PK[i].name === p.name) PK.splice(i, 1);
+  PK.push(p); pkSort(); pkChanged();
+}
+async function pkDelete(name) {
+  for (let i = PK.length - 1; i >= 0; i--) if (PK[i].name === name) PK.splice(i, 1);
+  pkMark(name, null);
+  if (hasOPFS) try { await (await opfs()).removeEntry(name); } catch {}
+  pkChanged();
+}
+// na een wijziging: tegels uit de caches halen en de kaart opnieuw laten laden
+let pkVer = 0;
+function pkChanged() {
+  mtCache.clear(); chmCache.clear(); pkVer++;
+  for (const id of ['dem', 'dem2']) { const src = map.getSource(id); if (src && src.setTiles) src.setTiles([`uzkt://{z}/{x}/{y}?v=${pkVer}`]); }
+  pkUI(); pkDraw();
+  if (pt) { coverage(); if (linkB) calc(); }
+}
+const pkMsg = t => { $('#pkMsg').textContent = t; };
+const mb = n => n >= 1e9 ? `${fmt(n / 1e9, 1)} GB` : `${fmt(n / 1e6, n < 1e7 ? 1 : 0)} MB`;
+async function pkUI() {
+  const ul = $('#pkList'); ul.textContent = '';
+  const groups = {};
+  for (const p of PK) (groups[p.pakket] = groups[p.pakket] || []).push(p);
+  for (const [naam, ps] of Object.entries(groups)) for (const p of ps) {
+    const li = document.createElement('li'), b = document.createElement('b'), sp = document.createElement('span'), del = document.createElement('button');
+    b.textContent = `${naam} · ${p.rol}`;
+    const res = p.rol === 'terrein' ? CIRC * Math.cos((p.bbox[1] + p.bbox[3]) / 2 * RAD) / (512 * 2**p.maxz) : CIRC * Math.cos((p.bbox[1] + p.bbox[3]) / 2 * RAD) / (256 * 2**p.maxz);
+    sp.textContent = `${mb(p.size)} · ~${fmt(res, res < 10 ? 1 : 0)} m${p.rol === 'obstakels' ? (p.gebouwen ? ' · bomen en gebouwen' : ' · bomen') : ''}${p.datum ? ' · ' + p.datum : ''}`;
+    del.type = 'button'; del.textContent = 'Verwijder';
+    del.onclick = () => { if (confirm(`Pakketbestand ${p.name} van dit toestel verwijderen?`)) pkDelete(p.name); };
+    li.append(b, sp, del); ul.append(li);
+  }
+  $('#pkCount').textContent = PK.length ? `(${Object.keys(groups).length})` : '';
+  let use = hasOPFS ? '' : 'Deze browser kan pakketten niet bewaren: na herladen opnieuw kiezen.';
+  try { const e = await navigator.storage.estimate(); if (e && e.quota) use = `Opslag: ${mb(e.usage || 0)} van ${mb(e.quota)} gebruikt`; } catch {}
+  $('#pkUse').textContent = use;
+}
+// de gebieden van de pakketten als stippellijn op de kaart
+function pkDraw() {
+  const seen = new Set(), feats = [];
+  for (const p of PK) {
+    const k = p.pakket + p.bbox.join(); if (seen.has(k)) continue; seen.add(k);
+    const [w, s, e, n] = p.bbox;
+    feats.push({type:'Feature', properties:{naam:p.pakket}, geometry:{type:'LineString', coordinates:[[w, s], [e, s], [e, n], [w, n], [w, s]]}});
+  }
+  const data = {type:'FeatureCollection', features:feats};
+  if (!map.getSource('pk')) {
+    if (!map.isStyleLoaded()) return;
+    map.addSource('pk', {type:'geojson', data});
+    map.addLayer({id:'pk', type:'line', source:'pk', paint:{'line-color':'#7c3aed', 'line-width':2, 'line-dasharray':[2, 2], 'line-opacity':0.8}});
+    map.addLayer({id:'pk-lab', type:'symbol', source:'pk', layout:{'symbol-placement':'line', 'text-field':['concat', 'offline: ', ['get', 'naam']], 'text-font':['Noto Sans Medium'], 'text-size':12}, paint:{'text-color':'#5b21b6', 'text-halo-color':'#ffffffdd', 'text-halo-width':1.6}});
+  } else map.getSource('pk').setData(data);
+}
+async function pkImportFiles(files) {
+  for (const f of files) {
+    try {
+      pkMsg(`${f.name}: controleren…`);
+      let p = await pkOpen(f);
+      if (hasOPFS) {
+        try { p = await pkStore(f.name, f.stream(), n => pkMsg(`${f.name}: opslaan ${Math.round(n / f.size * 100)}%`)); }
+        catch (e) { pkMark(f.name, null); pkMsg(`${f.name}: bewaren lukt niet (${e.message}); alleen tot je de app sluit beschikbaar.`); pkAdd(p); continue; }
+      }
+      pkAdd(p); pkMsg(`${f.name} staat erop.`);
+    } catch (e) { pkMsg(`${f.name}: ${e.message}`); }
+  }
+}
+async function pkDownload(url) {
+  if (!hasOPFS) return pkMsg('Deze browser kan geen pakketten bewaren.');
+  const name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'pakket.pmtiles');
+  try {
+    pkMsg(`${name}: ophalen…`);
+    const r = await fetch(url, {cache:'no-store'});
+    if (!r.ok) throw new Error(`server gaf ${r.status}`);
+    const size = +r.headers.get('content-length') || 0;
+    const p = await pkStore(name, r.body, n => pkMsg(`${name}: ${mb(n)}${size ? ` van ${mb(size)} (${Math.round(n / size * 100)}%)` : ''}`));
+    pkAdd(p); pkMsg(`${name} staat erop.`);
+  } catch (e) { pkMark(name, null); pkMsg(`${name}: ophalen mislukt (${e.message}).`); }
+}
+$('#pkFile').onchange = e => { const f = [...e.target.files]; e.target.value = ''; pkImportFiles(f); };
+$('#pkUrlF').onsubmit = e => { e.preventDefault(); const u = $('#pkUrl').value.trim(); if (u) pkDownload(u); };
+pkLoaded.then(() => { pkUI(); });
+// terrarium-PNG van een Float32-hoogtetegel (voor het reliëf waar het pakket grover is dan de kaart vraagt)
+const trc = new OffscreenCanvas(512, 512), trx = trc.getContext('2d');
+async function terrariumPng(a) {
+  const im = new ImageData(512, 512), d = im.data;
+  for (let i = 0; i < a.length; i++) {
+    const v = Math.min(Math.max(a[i] + 32768, 0), 65535.99), r = Math.floor(v / 256), g = Math.floor(v - r * 256);
+    d[i*4] = r; d[i*4+1] = g; d[i*4+2] = Math.floor((v - Math.floor(v)) * 256); d[i*4+3] = 255;
+  }
+  trx.putImageData(im, 0, 0);
+  return (await trc.convertToBlob({type:'image/png'})).arrayBuffer();
+}
 
 /* ---------- laden: afbreken en niet te veel tegelijk ---------- */
 // Elke berekening krijgt een AbortSignal. Verplaats je A of B terwijl er nog geladen wordt, dan stopt de oude
@@ -282,6 +488,7 @@ async function getBlob(url, ms = 20000, tries = 2) {
     } finally { clearTimeout(t); }
   }
 }
+const pkBlob = async (pk, z, x, y) => { const r = await pk.pm.getZxy(z, x, y); return r ? new Blob([r.data]) : null; };
 const mtCache = new Map(), MT_MAX = innerWidth <= 700 ? 36 : 120; // elke tegel is 1 MB: op de telefoon niet eindeloos bewaren
 const tcv = document.createElement('canvas'); tcv.width = tcv.height = 512;
 const tctx = tcv.getContext('2d', {willReadFrequently:true});
@@ -292,7 +499,15 @@ function mtTile(z, x, y) {
   const key = `${z}/${x}/${y}`, hit = lruGet(mtCache, key);
   if (hit) return hit;
   const p = (async () => {
-    const b = await getBlob(MT_URL.replace('{z}/{x}/{y}', key));
+    const pk = pkFind('terrein', z, x, y);
+    let b = null;
+    if (pk) { // pakket: geen internet nodig; fijner dan het pakket wordt de oudertegel vergroot
+      if (z <= pk.maxz) {
+        b = await pkBlob(pk, z, x, y);
+        if (!b) { const a = new Float32Array(512 * 512); a.src = z; return a; } // geen tegel in het pakket: zee
+      }
+    } else if (netOK()) b = await getBlob(MT_URL.replace('{z}/{x}/{y}', key));
+    else if (z <= MT_MIN) throw new Error('geen hoogtedata zonder internet: zet een pakket voor dit gebied op het toestel (Offline pakketten)');
     const own = b && await decLim(async () => {
       const bmp = await createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'});
       try { tctx.drawImage(bmp, 0, 0); } finally { bmp.close(); } // anders blijft het beeld in het (grafische) geheugen tot de opruimer langskomt
@@ -302,7 +517,7 @@ function mtTile(z, x, y) {
       return a;
     });
     if (own) return own;
-    if (z <= MT_MIN) throw new Error(`hoogtetegel ${key} ontbreekt`);
+    if (z <= MT_MIN && !pk) throw new Error(`hoogtetegel ${key} ontbreekt`);
     const par = await mtTile(z - 1, x >> 1, y >> 1), a = new Float32Array(512 * 512);
     const ox = (x & 1) * 256, oy = (y & 1) * 256;
     for (let j = 0; j < 512; j++) {
@@ -355,7 +570,7 @@ async function demGrid(z, x0, y0, w, h, prog, sig) {
     const gy0 = Math.max(y0, ty * 512), gy1 = Math.min(y0 + h, ty * 512 + 512);
     for (let gy = gy0; gy < gy1; gy++) for (let gx = gx0; gx < gx1; gx++) dem[(gy - y0) * w + gx - x0] = a[(gy - ty * 512) * 512 + gx - tx * 512];
   });
-  return {z, mpp, x0, y0, w, h, dem, tree:new Uint8Array(w * h), chm:new Uint8Array(w * h), obs:new Uint8Array(w * h), obsK:new Uint8Array(w * h), nB:0, nP:0, cov:new Uint8Array(w * h),
+  return {z, mpp, x0, y0, w, h, dem, tree:new Uint8Array(w * h), chm:new Uint8Array(w * h), chmK:new Uint8Array(w * h), obs:new Uint8Array(w * h), obsK:new Uint8Array(w * h), nB:0, nP:0, cov:new Uint8Array(w * h),
     srcRes:CIRC * cl / (512 * 2**src), bbox:[y2lat(y0 + h, z), x2lon(x0, z), y2lat(y0, z), x2lon(x0 + w, z)]};
 }
 async function buildGrid(A, B, sig) {
@@ -446,7 +661,7 @@ function stitch(segs) {
 }
 // Obstakelhoogte: de tag height als die er is, anders een gangbare waarde per soort.
 const num = v => { const m = String(v || '').replace(',', '.').match(/\d+(\.\d+)?/); return m ? parseFloat(m[0]) * (/ft|'/.test(v) ? 0.3048 : 1) : NaN; };
-const KIND = ['', 'gebouw', 'hoogspanningsmast', 'paal', 'zendmast', 'toren', 'schoorsteen', 'watertoren', 'windturbine', 'kabelbaanmast', 'silo'];
+const KIND = ['', 'gebouw', 'hoogspanningsmast', 'paal', 'zendmast', 'toren', 'schoorsteen', 'watertoren', 'windturbine', 'kabelbaanmast', 'silo', 'obstakel'];
 function bldH(t) {
   let h = num(t.height);
   if (!(h > 0) && num(t['building:levels']) > 0) h = num(t['building:levels']) * 3 + 2;
@@ -532,8 +747,8 @@ function rasterForest(g, polys) {
 /* ---------- dekkingscirkel: radiale sweep vanaf A ---------- */
 // Elke straal vanaf het bronpunt houdt de steilste helling tot nu toe bij (terrein + bomen).
 // Een cel is zichtbaar als de lijn naar (grond + hoogte) daar niet onder ligt.
-function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null, obsOn = false) {
-  const {w, h, dem, tree, chm, cov, obs, mpp, ox, oy} = g;
+function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null, obsOn = false, obsOnly = obsOn) {
+  const {w, h, dem, tree, chm, chmK, cov, obs, mpp, ox, oy} = g;
   const bil = (x, y) => {
     const u = Math.min(Math.max(x - 0.5, 0), w - 1.001), v = Math.min(Math.max(y - 0.5, 0), h - 1.001);
     const i = u | 0, j = v | 0, fu = u - i, fv = v - j, p = j * w + i;
@@ -555,8 +770,8 @@ function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null, obsOn = false) {
         const zt = cellAbs == null ? gr + hCell : cellAbs - d * d * k; // drone op vaste hoogte boven zeeniveau
         vis[idx] = (zt - z0) / d >= maxS && zt >= gr ? 2 : 1;
       }
-      const th = !trees || t < 1.5 ? 0 : cov[idx] ? chm[idx] : tree[idx] ? tH : 0; // gemeten boomhoogte, anders OSM-bos
-      const ob = obsOn && t >= 1.5 ? obs[idx] : 0; // gebouw of mast
+      const th = !trees || t < 1.5 ? 0 : cov[idx] ? (chmK[idx] ? 0 : chm[idx]) : tree[idx] ? tH : 0; // gemeten boomhoogte, anders OSM-bos
+      const ob = obsOnly && t >= 1.5 ? Math.max(obsOn ? obs[idx] : 0, cov[idx] && chmK[idx] ? chm[idx] : 0) : 0; // gebouw of mast
       const s = (gr + (ob > th ? ob : th) - z0) / d;
       if (s > maxS) maxS = s;
     }
@@ -613,7 +828,7 @@ const C_OBS = [140, 40, 40, 215], C_OSMBOS = [31, 122, 70, 170], C_CHM = Array.f
 const C_VIS = [255, 208, 40, 150], C_HID = [20, 34, 34, 105];
 function drawForest() {
   if (!G) return;
-  if (S.showForest) setLayer('bos', i => S.useObs && G.obs[i] ? C_OBS : G.cov[i] ? (G.chm[i] > 2 ? C_CHM[G.chm[i]] : null) : G.tree[i] ? C_OSMBOS : null);
+  if (S.showForest) setLayer('bos', i => S.useObs && (G.obs[i] || (G.cov[i] && G.chmK[i] && G.chm[i] > 2)) ? C_OBS : G.cov[i] ? (G.chm[i] > 2 ? C_CHM[G.chm[i]] : null) : G.tree[i] ? C_OSMBOS : null);
   else if (map.getLayer('bos')) map.setLayoutProperty('bos', 'visibility', 'none');
 }
 function dropLayer(id) {
@@ -701,8 +916,8 @@ function gridUpdate() {
     map.addSource('mg', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
     const before = map.getLayer('linkln-c') ? 'linkln-c' : undefined;
     map.addLayer({id:'mg-line', type:'line', source:'mg', filter:['==', '$type', 'LineString'], paint:{'line-width':['case', ['==', ['get', 'major'], 1], 2.2, 1], 'line-opacity':0.75}}, before);
-    map.addLayer({id:'mg-lab', type:'symbol', source:'mg', filter:['==', '$type', 'LineString'], layout:{'symbol-placement':'line', 'symbol-spacing':280, 'text-field':['get', 'label'], 'text-font':['Open Sans Semibold'], 'text-size':12, 'text-keep-upright':true}, paint:{'text-halo-width':1.6}}, before);
-    map.addLayer({id:'mg-sq', type:'symbol', source:'mg', filter:['==', '$type', 'Point'], layout:{'text-field':['get', 'sq'], 'text-font':['Open Sans Semibold'], 'text-size':18, 'text-allow-overlap':true}, paint:{'text-halo-width':2}}, before);
+    map.addLayer({id:'mg-lab', type:'symbol', source:'mg', filter:['==', '$type', 'LineString'], layout:{'symbol-placement':'line', 'symbol-spacing':280, 'text-field':['get', 'label'], 'text-font':['Noto Sans Medium'], 'text-size':12, 'text-keep-upright':true}, paint:{'text-halo-width':1.6}}, before);
+    map.addLayer({id:'mg-sq', type:'symbol', source:'mg', filter:['==', '$type', 'Point'], layout:{'text-field':['get', 'sq'], 'text-font':['Noto Sans Medium'], 'text-size':18, 'text-allow-overlap':true}, paint:{'text-halo-width':2}}, before);
     gridColor();
   }
   map.getSource('mg').setData({type:'FeatureCollection', features:S.grid ? gridData() : []});
@@ -713,22 +928,29 @@ function gridUpdate() {
 // boom/gebieden.json zegt welke gebieden er zijn; daarbuiten valt de app terug op OSM-bos.
 const CHM_Z = 14;
 let GEB = [];
-const chmCache = new Map(), CHM_MAX = innerWidth <= 700 ? 400 : 1600; // 64 kB per tegel
+const chmCache = new Map(), CHM_MAX = innerWidth <= 700 ? 300 : 1200; // 64-128 kB per tegel
+const CHM_EMPTY = {h:new Uint8Array(65536), k:null, full:false}; // pakket zonder tegel hier: gemeten, niets
 const ccv = document.createElement('canvas'); ccv.width = ccv.height = 256;
 const cctx = ccv.getContext('2d', {willReadFrequently:true});
+// Geeft {h: hoogtes, k: soorten of null (alles bomen), full: ook gebouwen gemeten}, null als hier niets gemeten is.
+// Pakket: rood = hoogte, groen = soort. Map boom/: grijswaarde = boomhoogte.
 function chmTile(x, y) {
-  const k = x + '/' + y;
+  const pk = pkFind('obstakels', CHM_Z, x, y), k = (pk ? pk.name + ':' : '') + x + '/' + y;
   let p = lruGet(chmCache, k);
   if (!p) {
     p = (async () => {
-      const b = await getBlob(`boom/${CHM_Z}/${k}.png`, 8000);
-      if (!b) return null;
+      const b = pk ? await pkBlob(pk, CHM_Z, x, y) : await getBlob(`boom/${CHM_Z}/${x}/${y}.png`, 8000);
+      if (!b) return pk ? (pk.gebouwen ? {...CHM_EMPTY, full:true} : CHM_EMPTY) : null;
       return decLim(async () => {
         const bmp = await createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'});
         try { cctx.clearRect(0, 0, 256, 256); cctx.drawImage(bmp, 0, 0); } finally { bmp.close(); }
-        const d = cctx.getImageData(0, 0, 256, 256).data, a = new Uint8Array(65536);
-        for (let i = 0; i < 65536; i++) a[i] = d[i * 4];
-        return a;
+        const d = cctx.getImageData(0, 0, 256, 256).data, h = new Uint8Array(65536);
+        let kk = null;
+        for (let i = 0; i < 65536; i++) {
+          h[i] = d[i * 4];
+          if (pk && d[i * 4 + 1]) { if (!kk) kk = new Uint8Array(65536); kk[i] = d[i * 4 + 1]; }
+        }
+        return {h, k:kk, full:!!(pk && pk.gebouwen)};
       });
     })();
     lruSet(chmCache, k, p, CHM_MAX);
@@ -740,7 +962,7 @@ function chmTile(x, y) {
 // Hooguit 8 tegels tegelijk, en na 25 s door met wat er is: waar geen tegel is, telt het OSM-bos met de geschatte hoogte.
 async function loadChm(g, prog = () => {}, sig) {
   const [s, w, n, e] = g.bbox;
-  const hit = GEB.filter(a => a.bbox[0] < e && a.bbox[2] > w && a.bbox[1] < n && a.bbox[3] > s);
+  const hit = [...GEB.filter(a => a.bbox[0] < e && a.bbox[2] > w && a.bbox[1] < n && a.bbox[3] > s), ...pkHits(g.bbox).filter(p => p.rol === 'obstakels')];
   if (!hit.length) return;
   const f = 2**(CHM_Z - g.z); // CHM-pixels per rastercel
   // alleen tegels binnen zowel het raster als een gebied
@@ -784,13 +1006,13 @@ async function loadChm(g, prog = () => {}, sig) {
       const px0 = Math.floor((g.x0 + gx) * f), px1 = Math.max(px0 + 1, Math.floor((g.x0 + gx + 1) * f));
       const t = tile(px0, py0);
       if (!t) continue;
-      let m = 0;
+      let m = 0, mk = 0;
       for (let py = py0; py < py1; py += step) for (let px = px0; px < px1; px += step) {
         const tt = (px >> 8) === (px0 >> 8) && (py >> 8) === (py0 >> 8) ? t : tile(px, py);
-        if (tt) { const v = tt[(py & 255) * 256 + (px & 255)]; if (v > m) m = v; }
+        if (tt) { const q = (py & 255) * 256 + (px & 255), v = tt.h[q]; if (v > m) { m = v; mk = tt.k ? tt.k[q] : 0; } }
       }
       const i = gy * g.w + gx;
-      g.cov[i] = 1; g.chm[i] = m;
+      g.cov[i] = t.full ? 2 : 1; g.chm[i] = m; g.chmK[i] = mk; // cov 2: ook gebouwen en masten gemeten
     }
   }
 }
@@ -800,7 +1022,7 @@ function drawGeb() {
   if (map.getSource('geb')) return map.getSource('geb').setData(data);
   map.addSource('geb', {type:'geojson', data});
   map.addLayer({id:'geb', type:'line', source:'geb', paint:{'line-color':'#12804a', 'line-width':2, 'line-dasharray':[3, 2]}});
-  map.addLayer({id:'geb-lab', type:'symbol', source:'geb', layout:{'symbol-placement':'line', 'text-field':['concat', 'boomhoogte: ', ['get', 'naam']], 'text-font':['Open Sans Semibold'], 'text-size':12}, paint:{'text-color':'#0d6b3c', 'text-halo-color':'#ffffffdd', 'text-halo-width':1.6}});
+  map.addLayer({id:'geb-lab', type:'symbol', source:'geb', layout:{'symbol-placement':'line', 'text-field':['concat', 'boomhoogte: ', ['get', 'naam']], 'text-font':['Noto Sans Medium'], 'text-size':12}, paint:{'text-color':'#0d6b3c', 'text-halo-color':'#ffffffdd', 'text-halo-width':1.6}});
 }
 const gebLoad = fetch('boom/gebieden.json', {cache:'no-cache', signal:AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined}).then(r => r.ok ? r.json() : []).then(j => { GEB = Array.isArray(j) ? j : []; }).catch(() => {});
 
@@ -818,10 +1040,17 @@ function bearing(a, b) {
   return (Math.atan2(Math.sin(dl) * Math.cos(f2), Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)) / RAD + 360) % 360;
 }
 // deel van de lijn waar gemeten boomhoogtes zijn
-function lineCov(g) {
+// lvl 2: alleen waar een pakket ook gebouwen en masten meet
+function lineCov(g, lvl = 1) {
   let c = 0, n = 0;
-  for (let t = 0; t <= 1; t += 0.002) { const x = g.ox + (g.bx - g.ox) * t, y = g.oy + (g.by - g.oy) * t; n++; if (g.cov[(y | 0) * g.w + (x | 0)]) c++; }
+  for (let t = 0; t <= 1; t += 0.002) { const x = g.ox + (g.bx - g.ox) * t, y = g.oy + (g.by - g.oy) * t; n++; if (g.cov[(y | 0) * g.w + (x | 0)] >= lvl) c++; }
   return c / n;
+}
+// deel van de dekkingscirkel waar een pakket alle obstakels meet
+function circCov(g) {
+  let c = 0, n = 0;
+  for (let y = 0; y < g.h; y += 8) for (let x = 0; x < g.w; x += 8) if ((x - g.ox) ** 2 + (y - g.oy) ** 2 < (g.R / g.mpp) ** 2) { n++; if (g.cov[y * g.w + x] >= 2) c++; }
+  return n ? c / n : 0;
 }
 function linkProfile(g) {
   const L = Math.hypot(g.bx - g.ox, g.by - g.oy), n = Math.max(2, Math.ceil(L * 2)), D = L * g.mpp, Re = 6371000 * 4 / 3;
@@ -830,12 +1059,15 @@ function linkProfile(g) {
     const t = i / n, x = g.ox + (g.bx - g.ox) * t, y = g.oy + (g.by - g.oy) * t, idx = (y | 0) * g.w + (x | 0), d = t * D;
     const bulge = d * (D - d) / (2 * Re);
     const near = Math.min(d, D - d) < Math.max(1.5 * g.mpp, 10); // eigen cel van A en B telt niet als obstakel
-    const tr = !S.useTrees || near ? 0 : g.cov[idx] ? g.chm[idx] : g.tree[idx] && g.forestOK ? S.tree : 0;
-    const ob = !S.useObs || near || !g.forestOK ? 0 : g.obs[idx];
-    P.push({d, t, g:demAt(g, x, y), z:demAt(g, x, y) + bulge, th:Math.max(tr, ob), tr, ob, k:ob > tr ? g.obsK[idx] : 0, est:tr > 0 && !g.cov[idx]});
+    const cv = g.cov[idx], mk = g.chmK[idx]; // gemeten: bomen (soort 0) of een obstakel uit het pakket
+    const tr = !S.useTrees || near ? 0 : cv ? (mk ? 0 : g.chm[idx]) : g.tree[idx] && g.forestOK ? S.tree : 0;
+    const oo = !S.useObs || near || !g.forestOK ? 0 : g.obs[idx], om = !S.useObs || near || !cv || !mk ? 0 : g.chm[idx];
+    const ob = Math.max(oo, om);
+    P.push({d, t, g:demAt(g, x, y), z:demAt(g, x, y) + bulge, th:Math.max(tr, ob), tr, ob, k:ob > tr ? (om >= oo ? mk : g.obsK[idx]) : 0, est:tr > 0 && !cv});
   }
   return {P, D};
 }
+const pkUsed = g => { const n = [...new Set(pkHits(g.bbox).map(p => p.pakket))]; return n.length ? ` (offline pakket ${n.join(', ')})` : ''; };
 const what = p => p.k ? (p.k === 1 ? 'een gebouw' : 'een ' + KIND[p.k]) + ` (${fmt(p.ob)} m)` : `bomen (${fmt(p.tr)} m${p.est ? ', geschat' : ''})`;
 function linkUpdate() {
   if (!G || !pt || !linkB) return;
@@ -882,12 +1114,12 @@ function linkUpdate() {
     + (f ? tile('vrije-ruimteverlies', `${fmt(fspl, 1)} dB`) : '');
   // onderregel: wat telt mee
   const cf = lineCov(G);
-  const trees = !S.useTrees ? 'bomen uit' : cf >= 0.999 ? 'gemeten bomen' : G.forestOK ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%) + OSM-bos geschat ${S.tree} m` : `OSM-bos, geschat ${S.tree} m hoog (schuif Boomhoogte)`) : loading ? 'bos wordt opgehaald' : '<b>bos niet geladen</b>';
-  const obs = !S.useObs ? 'gebouwen uit' : G.forestOK ? `${fmt(G.nB)} gebouwen, ${fmt(G.nP)} masten/torens langs de lijn` : loading ? 'gebouwen worden opgehaald' : '<b>gebouwen en masten niet geladen (server onbereikbaar)</b>';
+  const trees = !S.useTrees ? 'bomen uit' : cf >= 0.999 ? (G.fromPk ? 'gemeten bomen en obstakels' : 'gemeten bomen') : G.offl ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%), <b>verder geen bos (offline)</b>` : '<b>geen bos (offline, geen pakket)</b>') : G.forestOK ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%) + OSM-bos geschat ${S.tree} m` : `OSM-bos, geschat ${S.tree} m hoog (schuif Boomhoogte)`) : loading ? 'bos wordt opgehaald' : '<b>bos niet geladen</b>';
+  const obs = !S.useObs ? 'gebouwen uit' : G.fromPk ? 'gebouwen en masten gemeten' : G.offl ? '<b>gebouwen en masten niet meegeteld (offline)</b>' : G.forestOK ? `${fmt(G.nB)} gebouwen, ${fmt(G.nP)} masten/torens langs de lijn` : loading ? 'gebouwen worden opgehaald' : '<b>gebouwen en masten niet geladen (server onbereikbaar)</b>';
   const lg = (c, t) => `<span class="lg"><i style="background:${c}"></i>${t}</span>`;
   $('#foot').innerHTML = lg('#b9a27a', 'terrein') + lg('#2f7d4a', 'bomen') + lg('#8c2828', 'gebouw, mast')
     + lg(clear ? 'var(--ok)' : 'var(--bad)', 'zichtlijn') + (f ? lg('#f59e0b66', 'Fresnelzone') : '')
-    + `<span>Meegeteld: terrein, ${trees}${G.chmMiss ? ` (${G.chmMiss} boomtegels niet geladen: traag netwerk)` : ''}, ${obs} · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (hoogtedata ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m)</span>`
+    + `<span>Meegeteld: terrein${pkUsed(G)}, ${trees}${G.chmMiss ? ` (${G.chmMiss} boomtegels niet geladen: traag netwerk)` : ''}, ${obs} · raster ${fmt(G.mpp, G.mpp < 10 ? 1 : 0)} m (hoogtedata ${fmt(G.srcRes, G.srcRes < 10 ? 1 : 0)} m)</span>`
     + (S.useTrees && cf < 0.99 ? '<button type="button" id="chmcopy" title="Opdracht om gemeten boomhoogtes voor dit gebied op te halen">Boomhoogtes ophalen</button>' : '');
   const cc = $('#chmcopy');
   if (cc) cc.onclick = async () => {
@@ -1162,7 +1394,7 @@ async function coverage() {
   const ctl = covCtl = new AbortController(), sig = ctl.signal;
   // de oude cirkel geldt niet meer: weg ermee, dan is ook het geheugen vrij voor de nieuwe
   GC = null; clearTimeout(covT); dropLayer('vs');
-  await ready; await gebLoad;
+  await ready; await gebLoad; await pkLoaded;
   if (id !== covId) return;
   ring(A[0], A[1], Rm);
   covMsg('Dekking: wacht op de lijn…');
@@ -1177,7 +1409,10 @@ async function coverage() {
       return g;
     });
     if (id !== covId) return;
-    GC = g; g.forestOK = null; covDraw(); // eerst terrein en gemeten bomen
+    GC = g;
+    if (circCov(g) >= 0.999) { g.forestOK = true; g.fromPk = true; covDraw(); return; } // pakket meet alles
+    if (!netOK()) { g.forestOK = false; g.offl = true; covDraw(); return; }
+    g.forestOK = null; covDraw(); // eerst terrein en gemeten bomen
     try { const o = await osmArea(g, sig); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
     catch (e) { if (e.message === STALE) throw e; g.forestOK = false; }
     if (id !== covId) return;
@@ -1188,11 +1423,11 @@ function covDraw() {
   const g = GC;
   if (!g || !S.cov) return;
   const ok = !!g.forestOK;
-  const vis = g.vis = viewshed(g, S.antA, S.dRef === 'agl' ? S.dH : 0, S.useTrees, ok, S.dRef === 'amsl' ? S.dH : null, S.useObs && ok);
+  const vis = g.vis = viewshed(g, S.antA, S.dRef === 'agl' ? S.dH : 0, S.useTrees, ok && !g.fromPk, S.dRef === 'amsl' ? S.dH : null, S.useObs && ok && !g.fromPk, S.useObs);
   let v = 0, all = 0;
   for (const x of vis) { if (x) all++; if (x === 2) v++; }
   setLayer('vs', i => vis[i] === 2 ? C_VIS : vis[i] === 1 ? C_HID : null, g);
-  const extra = g.forestOK === null ? ' Bos, gebouwen en masten worden nog opgehaald…' : g.forestOK === false ? ' Bos, gebouwen en masten (OSM) niet bereikbaar: alleen terrein en gemeten bomen.' : '';
+  const extra = g.fromPk ? ' Obstakels gemeten (offline pakket).' : g.offl ? ' Offline: alleen terrein en gemeten obstakels uit pakketten.' : g.forestOK === null ? ' Bos, gebouwen en masten worden nog opgehaald…' : g.forestOK === false ? ' Bos, gebouwen en masten (OSM) niet bereikbaar: alleen terrein en gemeten bomen.' : '';
   const miss = g.chmMiss ? ` ${g.chmMiss} boomtegels niet geladen (traag netwerk).` : '';
   covMsg(`Drone op ${hFmt(S.dH)} ${S.dRef.toUpperCase()} heeft zicht op A boven ${Math.round(v / all * 100)}% van de cirkel (${S.covR} km).${extra}${miss}`);
 }
@@ -1272,7 +1507,7 @@ async function calc() {
   if (runCtl) runCtl.abort(); // de vorige berekening stopt meteen (laden, Overpass, boomtegels)
   const ctl = runCtl = new AbortController(), sig = ctl.signal;
   busy = true;
-  await ready; await gebLoad;
+  await ready; await gebLoad; await pkLoaded;
   if (id !== runId) return;
   RES = null; VW = null; openSheet(); frame();
   G = null; dropLayer('bos'); // oud raster loslaten, zodat het geheugen vrij is voor het nieuwe
@@ -1290,7 +1525,10 @@ async function calc() {
     if (id !== runId) return;
     G = g; busy = false;
     const wantForest = (S.useTrees || S.showForest) && lineCov(g) < 0.999;
-    if (wantForest || S.useObs) {
+    const full = lineCov(g, 2) >= 0.999; // een pakket meet langs de hele lijn ook gebouwen en masten
+    if (full) { g.forestOK = true; g.fromPk = true; g.hasForest = true; }
+    else if ((wantForest || S.useObs) && !netOK()) { g.forestOK = false; g.offl = true; g.hasForest = true; } // offline: alleen pakketten
+    else if (wantForest || S.useObs) {
       g.forestOK = null; g.hasForest = wantForest;
       progress(null); linkUpdate(); // eerst terrein en gemeten bomen laten zien
       try { const o = await osmData(g, wantForest, sig); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
@@ -1335,7 +1573,7 @@ map.on('mousemove', e => {
   let t = toMGRS(e.lngLat.lng, e.lngLat.lat, 4);
   if (G) {
     const ix = Math.floor(lon2x(e.lngLat.lng, G.z) - G.x0), iy = Math.floor(lat2y(e.lngLat.lat, G.z) - G.y0), i = iy * G.w + ix;
-    if (ix >= 0 && iy >= 0 && ix < G.w && iy < G.h) t += ` · ${hFmt(G.dem[i])}${G.cov[i] && G.chm[i] > 2 ? ` · boom ${G.chm[i]} m` : G.tree[i] ? ' · bos (OSM)' : ''}${G.obs[i] ? ` · ${KIND[G.obsK[i]] || 'obstakel'} ${G.obs[i]} m` : ''}`;
+    if (ix >= 0 && iy >= 0 && ix < G.w && iy < G.h) t += ` · ${hFmt(G.dem[i])}${G.cov[i] && G.chm[i] > 2 ? ` · ${G.chmK[i] ? KIND[G.chmK[i]] || 'obstakel' : 'boom'} ${G.chm[i]} m` : G.tree[i] ? ' · bos (OSM)' : ''}${G.obs[i] ? ` · ${KIND[G.obsK[i]] || 'obstakel'} ${G.obs[i]} m` : ''}`;
   }
   if (GC && GC.vis) {
     const ix = Math.floor(lon2x(e.lngLat.lng, GC.z) - GC.x0), iy = Math.floor(lat2y(e.lngLat.lat, GC.z) - GC.y0), v = ix >= 0 && iy >= 0 && ix < GC.w && iy < GC.h ? GC.vis[iy * GC.w + ix] : 0;
@@ -1379,7 +1617,7 @@ for (const k in SL) {
   inp.oninput = () => { S[k] = +inp.value; out.textContent = SL[k](S[k]); save(); if (k === 'tree') tchips(); if (k !== 'covR') update(); };
   if (k === 'covR') inp.onchange = coverage;
 }
-for (const k of ['cov', 'useTrees', 'useObs', 'showForest', 'terrain', 'grid']) {
+for (const k of ['cov', 'useTrees', 'useObs', 'showForest', 'terrain', 'grid', 'offline']) {
   const c = $('#' + k); c.checked = S[k];
   c.onchange = () => {
     S[k] = c.checked; save();
@@ -1387,6 +1625,7 @@ for (const k of ['cov', 'useTrees', 'useObs', 'showForest', 'terrain', 'grid']) 
     if (k === 'grid') return gridUpdate();
     if (k === 'cov') return S.cov ? coverage() : clearCov();
     if (k === 'showForest') drawForest();
+    if (k === 'offline') { if (pt) { coverage(); if (linkB) calc(); } return; }
     update();
   };
 }
@@ -1441,6 +1680,7 @@ $('#gps').onclick = () => {
 map.on('load', () => {
   readyOk();
   gebLoad.then(() => GEB.length && drawGeb());
+  pkLoaded.then(pkDraw);
   gridUpdate();
   try { map.setSky({'sky-color':'#8fb8d8', 'horizon-color':'#dde6ea', 'fog-color':'#e3e9ec', 'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.5}); } catch {}
 });
