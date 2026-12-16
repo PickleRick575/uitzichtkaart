@@ -22,7 +22,7 @@ Dat start `python -m http.server` op poort 8765 en opent http://localhost:8765/.
 
 Instellingen: antennehoogte A (m), vlieghoogte B tot 14.500 ft (voet of meter, AGL of AMSL), de frequentie en de **boomhoogte** (0–45 m, snelknoppen 10–30 m). De boomhoogte geldt voor bos waar geen gemeten hoogte is (overal buiten de gebieden uit `boomhoogte.ps1`); blokkeren zulke bomen, dan staat er "geschat" bij. Hoogte en frequentie wijzigen rekent direct opnieuw, zonder nieuwe data.
 
-**Dekkingscirkel:** zodra A gekozen is, kleurt de kaart binnen de ingestelde straal (1–20 km, standaard 5) geel waar de drone op de ingestelde hoogte vrij zicht op A heeft, en donker waar niet. Daarvoor tellen terrein, aardkromming, bomen, gebouwen en masten mee (hele cirkel uit OSM). Hoogte of antenne veranderen rekent de cirkel direct opnieuw. Uit te zetten met "Dekkingscirkel rond A tonen".
+**Dekkingscirkel:** zodra A gekozen is, kleurt de kaart binnen de ingestelde straal (1–20 km, standaard 5) geel waar de drone op de ingestelde hoogte vrij zicht op A heeft, en donker waar niet. Daarvoor tellen terrein, aardkromming, bomen, gebouwen en masten mee (bos en masten in de hele cirkel uit OSM, gebouwen tot 3 km van A: verder weg zijn het er in bebouwd gebied zo veel dat de app op de telefoon vastliep). Hoogte of antenne veranderen rekent de cirkel direct opnieuw. Uit te zetten met "Dekkingscirkel rond A tonen".
 
 Het resultaat onderin toont:
 - **oordeel:** vrij zicht, Fresnelzone beperkt, of geblokkeerd door terrein/bomen/een gebouw/een hoogspanningsmast enz., met afstand en hoeveel het boven de zichtlijn uitsteekt;

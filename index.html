@@ -244,6 +244,28 @@ const lat2y = (lat, z) => { const s = Math.sin(lat * RAD); return (0.5 - Math.lo
 const x2lon = (x, z) => x / (TS * 2**z) * 360 - 180;
 const y2lat = (y, z) => Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y / (TS * 2**z))) / RAD;
 
+/* ---------- laden: afbreken en niet te veel tegelijk ---------- */
+// Elke berekening krijgt een AbortSignal. Verplaats je A of B terwijl er nog geladen wordt, dan stopt de oude
+// berekening meteen, in plaats van op de achtergrond door te gaan en haar geheugen vast te houden.
+const STALE = 'verouderd';
+const live = sig => { if (sig && sig.aborted) throw new Error(STALE); };
+// Hooguit n taken tegelijk; de rest wacht in de rij.
+function limiter(n) {
+  let active = 0;
+  const q = [], next = () => {
+    if (active >= n || !q.length) return;
+    active++;
+    const [f, ok, ko] = q.shift();
+    Promise.resolve().then(f).then(ok, ko).finally(() => { active--; next(); });
+  };
+  return f => new Promise((ok, ko) => { q.push([f, ok, ko]); next(); });
+}
+const decLim = limiter(4); // tegels downloaden en decoderen: niet tientallen afbeeldingen tegelijk in het geheugen
+const heavy = limiter(1);  // de lijn en de dekkingscirkel bouwen hun raster na elkaar, niet tegelijk
+// Een Map als cache met een maximum: wat je net gebruikt komt achteraan, de oudste valt eruit.
+function lruGet(m, k) { const v = m.get(k); if (v !== undefined) { m.delete(k); m.set(k, v); } return v; }
+function lruSet(m, k, v, max) { m.set(k, v); while (m.size > max) m.delete(m.keys().next().value); }
+
 /* ---------- hoogtedata ---------- */
 // Download met time-out (bij zwak bereik blijft een verzoek anders eeuwig hangen) en één nieuwe poging.
 // Geeft de blob, of null bij 404.
@@ -267,18 +289,19 @@ const tctx = tcv.getContext('2d', {willReadFrequently:true});
 // Bestaat de tegel niet (geen fijne data hier), dan wordt de oudertegel opgeschaald.
 function mtTile(z, x, y) {
   const n = 2**z; x = (x % n + n) % n;
-  const key = `${z}/${x}/${y}`;
-  if (mtCache.has(key)) return mtCache.get(key);
+  const key = `${z}/${x}/${y}`, hit = lruGet(mtCache, key);
+  if (hit) return hit;
   const p = (async () => {
     const b = await getBlob(MT_URL.replace('{z}/{x}/{y}', key));
-    if (b) {
+    const own = b && await decLim(async () => {
       const bmp = await createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'});
-      tctx.drawImage(bmp, 0, 0);
+      try { tctx.drawImage(bmp, 0, 0); } finally { bmp.close(); } // anders blijft het beeld in het (grafische) geheugen tot de opruimer langskomt
       const d = tctx.getImageData(0, 0, 512, 512).data, a = new Float32Array(512 * 512);
       for (let i = 0; i < a.length; i++) a[i] = d[i*4] * 256 + d[i*4+1] + d[i*4+2] / 256 - 32768;
       a.src = z;
       return a;
-    }
+    });
+    if (own) return own;
     if (z <= MT_MIN) throw new Error(`hoogtetegel ${key} ontbreekt`);
     const par = await mtTile(z - 1, x >> 1, y >> 1), a = new Float32Array(512 * 512);
     const ox = (x & 1) * 256, oy = (y & 1) * 256;
@@ -292,9 +315,8 @@ function mtTile(z, x, y) {
     a.src = par.src;
     return a;
   })();
-  mtCache.set(key, p);
-  p.catch(() => mtCache.delete(key));
-  while (mtCache.size > MT_MAX) mtCache.delete(mtCache.keys().next().value); // oudste eruit
+  lruSet(mtCache, key, p, MT_MAX);
+  p.catch(() => { if (mtCache.get(key) === p) mtCache.delete(key); });
   return p;
 }
 
@@ -302,34 +324,41 @@ function mtTile(z, x, y) {
 // Raster in wereldpixels op "pixelzoom" z (256-basis) rond de lijn A–B; een Mapterhorn-tegel op zoom z-1 beslaat 512 van die pixels.
 // Zo fijn mogelijk (tot ~1,6 m), maar niet groter dan zo'n 2600 cellen per zijde.
 // Vierkant raster rond A voor de dekkingscirkel (straal Rm)
-async function buildCircle(A, Rm, prog) {
+async function buildCircle(A, Rm, prog, sig) {
   const cl = Math.cos(A[1] * RAD);
   let z = 16;
   while (z > 9 && 2 * Rm / (CIRC * cl / (TS * 2**z)) > (innerWidth <= 700 ? 1800 : 2600)) z--;
   const mpp = CIRC * cl / (TS * 2**z), cx = lon2x(A[0], z), cy = lat2y(A[1], z), r = Math.ceil(Rm / mpp) + 2;
-  const g = await demGrid(z, Math.floor(cx) - r, Math.floor(cy) - r, 2 * r + 1, 2 * r + 1, prog);
+  const g = await demGrid(z, Math.floor(cx) - r, Math.floor(cy) - r, 2 * r + 1, 2 * r + 1, prog, sig);
   return Object.assign(g, {ox:cx - g.x0, oy:cy - g.y0, R:Rm, A});
 }
 // Hoogtes voor een raster op pixelzoom z, plus lege lagen voor bomen en obstakels
-async function demGrid(z, x0, y0, w, h, prog) {
+async function demGrid(z, x0, y0, w, h, prog, sig) {
   const lat = y2lat(y0 + h / 2, z), cl = Math.cos(lat * RAD), mpp = CIRC * cl / (TS * 2**z);
-  const dem = new Float32Array(w * h);
   const tx0 = Math.floor(x0 / 512), tx1 = Math.floor((x0 + w - 1) / 512), ty0 = Math.floor(y0 / 512), ty1 = Math.floor((y0 + h - 1) / 512);
   const jobs = [];
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push([tx, ty]);
   let done = 0, src = 99;
-  await Promise.all(jobs.map(async ([tx, ty]) => {
+  const tiles = await Promise.all(jobs.map(async ([tx, ty]) => {
     const a = await mtTile(z - 1, tx, ty);
+    live(sig);
+    prog(++done / jobs.length, `Hoogtedata laden (${done}/${jobs.length} tegels)`);
+    return a;
+  }));
+  live(sig);
+  // het grote raster pas maken als alle tegels er zijn
+  const dem = new Float32Array(w * h);
+  jobs.forEach(([tx, ty], k) => {
+    const a = tiles[k];
     src = Math.min(src, a.src);
     const gx0 = Math.max(x0, tx * 512), gx1 = Math.min(x0 + w, tx * 512 + 512);
     const gy0 = Math.max(y0, ty * 512), gy1 = Math.min(y0 + h, ty * 512 + 512);
     for (let gy = gy0; gy < gy1; gy++) for (let gx = gx0; gx < gx1; gx++) dem[(gy - y0) * w + gx - x0] = a[(gy - ty * 512) * 512 + gx - tx * 512];
-    prog(++done / jobs.length, `Hoogtedata laden (${done}/${jobs.length} tegels)`);
-  }));
+  });
   return {z, mpp, x0, y0, w, h, dem, tree:new Uint8Array(w * h), chm:new Uint8Array(w * h), obs:new Uint8Array(w * h), obsK:new Uint8Array(w * h), nB:0, nP:0, cov:new Uint8Array(w * h),
     srcRes:CIRC * cl / (512 * 2**src), bbox:[y2lat(y0 + h, z), x2lon(x0, z), y2lat(y0, z), x2lon(x0 + w, z)]};
 }
-async function buildGrid(A, B) {
+async function buildGrid(A, B, sig) {
   const lat = (A[1] + B[1]) / 2, cl = Math.cos(lat * RAD), cap = innerWidth <= 700 ? 1800 : 2600;
   const dx0 = Math.abs(lon2x(A[0], 0) - lon2x(B[0], 0)), dy0 = Math.abs(lat2y(A[1], 0) - lat2y(B[1], 0)); // pixels op zoom 0
   const mppz = z => CIRC * cl / (TS * 2**z), marg = Math.max(150, 0.03 * Math.hypot(dx0, dy0) * mppz(0)); // rand rond de lijn in m
@@ -340,7 +369,7 @@ async function buildGrid(A, B) {
   const m = Math.ceil(marg / mpp) + 2;
   const x0 = Math.floor(Math.min(ax, bx)) - m, y0 = Math.floor(Math.min(ay, by)) - m;
   const w = Math.ceil(Math.max(ax, bx)) + m - x0, h = Math.ceil(Math.max(ay, by)) + m - y0;
-  const g = await demGrid(z, x0, y0, w, h, progress);
+  const g = await demGrid(z, x0, y0, w, h, progress, sig);
   return Object.assign(g, {ox:ax - x0, oy:ay - y0, bx:bx - x0, by:by - y0, A, B});
 }
 
@@ -348,9 +377,9 @@ async function buildGrid(A, B) {
 /* ---------- bos en obstakels uit OpenStreetMap ---------- */
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const OVERPASS_CH = 'https://overpass.osm.ch/api/interpreter'; // snelle server met alleen Zwitserland
-const osmMem = new Map(); // per opvraging
+const osmMem = new Map(); // per opvraging; alleen de laatste paar bewaren
 // Bos in het hele raster (een bosvlak kan de lijn helemaal omsluiten), gebouwen en masten alleen vlak langs de lijn A–B.
-async function osmData(g, withForest) {
+async function osmData(g, withForest, sig) {
   const n = Math.max(1, Math.ceil(Math.hypot(g.bx - g.ox, g.by - g.oy) * g.mpp / 2000)); // tussenpunten, zodat de lijn de kaartlijn volgt
   const line = Array.from({length:n + 1}, (_, i) => { const [lo, la] = atT(i / n); return `${la.toFixed(6)},${lo.toFixed(6)}`; }).join(',');
   const b = g.bbox.map(v => v.toFixed(5)).join(','), ar = `(around:${Math.round(Math.max(30, g.mpp * 3))},${line})`;
@@ -359,35 +388,44 @@ async function osmData(g, withForest) {
     + `way["building"]${ar};way["man_made"~"^(tower|chimney|water_tower|silo)$"]${ar};`
     + `node["power"~"^(tower|pole)$"]${ar};node["man_made"~"^(mast|tower|chimney|water_tower|communications_tower)$"]${ar};`
     + `node["generator:source"="wind"]${ar};node["aerialway"="pylon"]${ar};);out geom;`;
-  return overpass(q, g.bbox);
+  return overpass(q, g.bbox, sig);
 }
-// Bos, gebouwen en masten in een heel gebied (voor de dekkingscirkel rond A)
-function osmArea(g) {
+// Bos, gebouwen en masten in een heel gebied (voor de dekkingscirkel rond A).
+// Gebouwen alleen binnen 3 km van A: in een grote cirkel over bebouwd gebied zijn dat er honderdduizenden,
+// en zo'n antwoord van tientallen MB laat de app op de telefoon vastlopen.
+const COV_BLD = 3000;
+function osmArea(g, sig) {
   const b = `(${g.bbox.map(v => v.toFixed(5)).join(',')})`;
+  const nb = g.R > COV_BLD ? `(around:${COV_BLD},${g.A[1].toFixed(6)},${g.A[0].toFixed(6)})` : b;
   const q = `[out:json][timeout:90];(way["landuse"="forest"]${b};way["natural"="wood"]${b};relation["landuse"="forest"]${b};relation["natural"="wood"]${b};`
-    + `way["building"]${b};way["man_made"~"^(tower|chimney|water_tower|silo)$"]${b};`
+    + `way["building"]${nb};way["man_made"~"^(tower|chimney|water_tower|silo)$"]${b};`
     + `node["power"~"^(tower|pole)$"]${b};node["man_made"~"^(mast|tower|chimney|water_tower|communications_tower)$"]${b};`
     + `node["generator:source"="wind"]${b};node["aerialway"="pylon"]${b};);out geom;`;
-  return overpass(q, g.bbox);
+  return overpass(q, g.bbox, sig);
 }
-async function overpass(q, bb) {
-  if (osmMem.has(q)) return osmMem.get(q);
+async function overpass(q, bb, sig) {
+  const hit = lruGet(osmMem, q);
+  if (hit) return hit;
   let err;
   const ch = bb[0] > 45.8 && bb[2] < 47.81 && bb[1] > 5.95 && bb[3] < 10.5; // gebied valt binnen Zwitserland
   for (const url of [...(ch ? [OVERPASS_CH] : []), ...OVERPASS, OVERPASS[0]]) { // na een rondje nog één keer de hoofdserver
+    live(sig);
     if (err) await new Promise(r => setTimeout(r, 2500));
+    live(sig);
+    // een oude opvraging meteen afbreken: anders houdt ze een van de twee plekken bezet die Overpass per gebruiker toestaat
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 95000), stop = () => ctl.abort();
+    if (sig) sig.addEventListener('abort', stop);
     try {
-      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 95000);
       const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
-      clearTimeout(t);
       if (!r.ok) throw new Error('Overpass ' + r.status);
       const js = await r.json(); // een storingspagina is XML en faalt hier
       if (/error/i.test(js.remark || '')) throw new Error(js.remark); // bijvoorbeeld een time-out op de server
       if (url === OVERPASS_CH && !(js.elements || []).length) throw new Error('buiten Zwitserland'); // dan een wereldwijde server
       const data = parseOSM(js);
-      osmMem.set(q, data);
+      lruSet(osmMem, q, data, 6);
       return data;
-    } catch (e) { err = e; }
+    } catch (e) { live(sig); err = e; }
+    finally { clearTimeout(t); if (sig) sig.removeEventListener('abort', stop); }
   }
   throw err;
 }
@@ -447,19 +485,31 @@ function parseOSM(js) {
   }
   return {forest:polys, bld, obj};
 }
+// Vlakken tekenen op één gedeeld hulpcanvas en per strook uitlezen. Daarna gaat het canvas terug naar 0×0:
+// iOS heeft een vaste grens voor al het canvasgeheugen samen; telkens een nieuw canvas van het hele raster
+// (tot 27 MB) maken liep daar na een paar berekeningen tegenaan.
+const rcv = document.createElement('canvas');
+function rasterize(g, draw, read) {
+  rcv.width = g.w; rcv.height = g.h;
+  try {
+    const c = rcv.getContext('2d', {willReadFrequently:true});
+    if (!c) throw new Error('te weinig geheugen voor het raster');
+    draw(c);
+    for (let y = 0; y < g.h; y += 256) read(c.getImageData(0, y, g.w, Math.min(256, g.h - y)).data, y * g.w);
+  } finally { rcv.width = rcv.height = 0; }
+}
 function rasterObs(g, o) {
   g.obs.fill(0); g.obsK.fill(0); g.nB = o.bld.length; g.nP = 0;
-  const cv = document.createElement('canvas'); cv.width = g.w; cv.height = g.h;
-  const c = cv.getContext('2d', {willReadFrequently:true});
-  c.imageSmoothingEnabled = false;
-  for (const b of o.bld) { // hoogte in rood, soort in groen
-    c.fillStyle = `rgb(${Math.min(255, Math.round(b.h))},${b.k},0)`;
-    c.beginPath();
-    b.ring.forEach(([lo, la], i) => { const x = lon2x(lo, g.z) - g.x0, y = lat2y(la, g.z) - g.y0; i ? c.lineTo(x, y) : c.moveTo(x, y); });
-    c.fill();
-  }
-  const d = c.getImageData(0, 0, g.w, g.h).data;
-  for (let i = 0; i < g.obs.length; i++) if (d[i * 4 + 3] > 64) { const k = d[i * 4 + 1]; g.obs[i] = d[i * 4]; g.obsK[i] = k >= 1 && k < KIND.length ? k : 1; }
+  rasterize(g, c => {
+    for (const b of o.bld) { // hoogte in rood, soort in groen
+      c.fillStyle = `rgb(${Math.min(255, Math.round(b.h))},${b.k},0)`;
+      c.beginPath();
+      b.ring.forEach(([lo, la], i) => { const x = lon2x(lo, g.z) - g.x0, y = lat2y(la, g.z) - g.y0; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+      c.fill();
+    }
+  }, (d, o0) => {
+    for (let j = 0, n = d.length >> 2; j < n; j++) if (d[j * 4 + 3] > 64) { const k = d[j * 4 + 1]; g.obs[o0 + j] = d[j * 4]; g.obsK[o0 + j] = k >= 1 && k < KIND.length ? k : 1; }
+  });
   for (const p of o.obj) { // masten en torens: één rastercel
     const x = Math.floor(lon2x(p.lon, g.z) - g.x0), y = Math.floor(lat2y(p.lat, g.z) - g.y0);
     if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
@@ -469,16 +519,14 @@ function rasterObs(g, o) {
   }
 }
 function rasterForest(g, polys) {
-  const cv = document.createElement('canvas'); cv.width = g.w; cv.height = g.h;
-  const c = cv.getContext('2d', {willReadFrequently:true});
-  c.fillStyle = '#fff';
-  for (const rings of polys) {
-    c.beginPath();
-    for (const ring of rings) ring.forEach(([lo, la], i) => { const x = lon2x(lo, g.z) - g.x0, y = lat2y(la, g.z) - g.y0; i ? c.lineTo(x, y) : c.moveTo(x, y); });
-    c.fill('evenodd');
-  }
-  const d = c.getImageData(0, 0, g.w, g.h).data;
-  for (let i = 0; i < g.tree.length; i++) g.tree[i] = d[i*4 + 3] > 127 ? 1 : 0;
+  rasterize(g, c => {
+    c.fillStyle = '#fff';
+    for (const rings of polys) {
+      c.beginPath();
+      for (const ring of rings) ring.forEach(([lo, la], i) => { const x = lon2x(lo, g.z) - g.x0, y = lat2y(la, g.z) - g.y0; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+      c.fill('evenodd');
+    }
+  }, (d, o0) => { for (let j = 0, n = d.length >> 2; j < n; j++) g.tree[o0 + j] = d[j * 4 + 3] > 127 ? 1 : 0; });
 }
 
 /* ---------- dekkingscirkel: radiale sweep vanaf A ---------- */
@@ -491,7 +539,7 @@ function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null, obsOn = false) {
     const i = u | 0, j = v | 0, fu = u - i, fv = v - j, p = j * w + i;
     return (dem[p] * (1 - fu) + dem[p + 1] * fu) * (1 - fv) + (dem[p + w] * (1 - fu) + dem[p + w + 1] * fu) * fv;
   };
-  const vis = new Uint8Array(w * h); // 0 buiten bereik, 1 verborgen, 2 zichtbaar
+  const vis = g.vis && g.vis.length === w * h ? g.vis.fill(0) : new Uint8Array(w * h); // 0 buiten bereik, 1 verborgen, 2 zichtbaar
   const rpx = g.R / mpp, k = (1 - 0.13) / (2 * 6371000);
   const z0 = bil(ox, oy) + hSrc;
   const n = Math.ceil(2 * Math.PI * rpx * 1.5);
@@ -519,7 +567,7 @@ function viewshed(g, hSrc, hCell, trees, osm, cellAbs = null, obsOn = false) {
 
 /* ---------- lagen ---------- */
 let linkB = null, markerB = null, markerX = null, pickA = false;
-let G = null, pt = null, busy = false, marker = null, readyOk, runId = 0;
+let G = null, pt = null, busy = false, marker = null, readyOk, runId = 0, runCtl = null;
 const ready = new Promise(r => readyOk = r);
 // rekenen kan zodra de stijl er is; 'load' wacht ook op de eerste tekenbeurt, en die komt niet in een tabblad op de achtergrond
 map.once('style.load', () => readyOk());
@@ -548,8 +596,10 @@ maplibregl.addProtocol('uzk', async p => {
   return {data:await (await tcan.convertToBlob({type:'image/png'})).arrayBuffer()};
 });
 function setLayer(id, fill, g = G) {
-  const buf = new Uint8ClampedArray(g.w * g.h * 4);
-  for (let i = 0; i < g.w * g.h; i++) { const c = fill(i); if (c) buf.set(c, i * 4); }
+  // de buffer van de vorige keer hergebruiken (tot 27 MB): bij schuiven met de hoogte wordt dit vaak opnieuw getekend
+  const n = g.w * g.h, old = LAY[id] && LAY[id].buf, buf = old && old.length === n * 4 ? old.fill(0) : new Uint8ClampedArray(n * 4);
+  LAY[id] = null;
+  for (let i = 0; i < n; i++) { const c = fill(i); if (c) buf.set(c, i * 4); }
   LAY[id] = {g, buf}; ver++;
   const bounds = [x2lon(g.x0, g.z), y2lat(g.y0 + g.h, g.z), x2lon(g.x0 + g.w, g.z), y2lat(g.y0, g.z)];
   if (map.getLayer(id)) map.removeLayer(id);
@@ -558,10 +608,18 @@ function setLayer(id, fill, g = G) {
   const before = (id === 'vs' ? ['bos', 'ring', 'linkln-c', 'mg-line'] : ['ring', 'linkln-c', 'mg-line']).find(l => map.getLayer(l));
   map.addLayer({id, type:'raster', source:id, layout:{visibility:(id === 'bos' && !S.showForest) || (id === 'vs' && !S.cov) ? 'none' : 'visible'}, paint:{'raster-fade-duration':0, 'raster-resampling':'nearest'}}, before);
 }
+// vaste kleuren, zodat er niet per rastercel (miljoenen keren) een nieuw lijstje wordt gemaakt
+const C_OBS = [140, 40, 40, 215], C_OSMBOS = [31, 122, 70, 170], C_CHM = Array.from({length:256}, (_, h) => [18, 110, 60, Math.min(220, 60 + h * 6)]);
+const C_VIS = [255, 208, 40, 150], C_HID = [20, 34, 34, 105];
 function drawForest() {
   if (!G) return;
-  if (S.showForest) setLayer('bos', i => S.useObs && G.obs[i] ? [140, 40, 40, 215] : G.cov[i] ? (G.chm[i] > 2 ? [18, 110, 60, Math.min(220, 60 + G.chm[i] * 6)] : null) : G.tree[i] ? [31, 122, 70, 170] : null);
+  if (S.showForest) setLayer('bos', i => S.useObs && G.obs[i] ? C_OBS : G.cov[i] ? (G.chm[i] > 2 ? C_CHM[G.chm[i]] : null) : G.tree[i] ? C_OSMBOS : null);
   else if (map.getLayer('bos')) map.setLayoutProperty('bos', 'visibility', 'none');
+}
+function dropLayer(id) {
+  if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource(id)) map.removeSource(id);
+  LAY[id] = null;
 }
 
 /* ---------- MGRS-raster ---------- */
@@ -655,28 +713,32 @@ function gridUpdate() {
 // boom/gebieden.json zegt welke gebieden er zijn; daarbuiten valt de app terug op OSM-bos.
 const CHM_Z = 14;
 let GEB = [];
-const chmCache = new Map();
+const chmCache = new Map(), CHM_MAX = innerWidth <= 700 ? 400 : 1600; // 64 kB per tegel
 const ccv = document.createElement('canvas'); ccv.width = ccv.height = 256;
 const cctx = ccv.getContext('2d', {willReadFrequently:true});
 function chmTile(x, y) {
   const k = x + '/' + y;
-  if (!chmCache.has(k)) {
-    const p = (async () => {
+  let p = lruGet(chmCache, k);
+  if (!p) {
+    p = (async () => {
       const b = await getBlob(`boom/${CHM_Z}/${k}.png`, 8000);
       if (!b) return null;
-      const bmp = await createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'});
-      cctx.clearRect(0, 0, 256, 256); cctx.drawImage(bmp, 0, 0);
-      const d = cctx.getImageData(0, 0, 256, 256).data, a = new Uint8Array(65536);
-      for (let i = 0; i < 65536; i++) a[i] = d[i * 4];
-      return a;
+      return decLim(async () => {
+        const bmp = await createImageBitmap(b, {colorSpaceConversion:'none', premultiplyAlpha:'none'});
+        try { cctx.clearRect(0, 0, 256, 256); cctx.drawImage(bmp, 0, 0); } finally { bmp.close(); }
+        const d = cctx.getImageData(0, 0, 256, 256).data, a = new Uint8Array(65536);
+        for (let i = 0; i < 65536; i++) a[i] = d[i * 4];
+        return a;
+      });
     })();
-    chmCache.set(k, p);
-    p.catch(() => chmCache.delete(k)); // mislukt (time-out): een volgende keer opnieuw proberen
+    lruSet(chmCache, k, p, CHM_MAX);
+    const q = p;
+    p.catch(() => { if (chmCache.get(k) === q) chmCache.delete(k); }); // mislukt (time-out): een volgende keer opnieuw proberen
   }
-  return chmCache.get(k).catch(() => false); // false = mislukt, null = hier geen tegel
+  return p.catch(() => false); // false = mislukt, null = hier geen tegel
 }
 // Hooguit 8 tegels tegelijk, en na 25 s door met wat er is: waar geen tegel is, telt het OSM-bos met de geschatte hoogte.
-async function loadChm(g, prog = () => {}) {
+async function loadChm(g, prog = () => {}, sig) {
   const [s, w, n, e] = g.bbox;
   const hit = GEB.filter(a => a.bbox[0] < e && a.bbox[2] > w && a.bbox[1] < n && a.bbox[3] > s);
   if (!hit.length) return;
@@ -695,15 +757,18 @@ async function loadChm(g, prog = () => {}) {
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) list.push([tx, ty]);
   let next = 0, done = 0, got = 0, fail = 0, over = false;
   const worker = async () => {
-    while (next < list.length && !over) {
+    while (next < list.length && !over && !(sig && sig.aborted)) {
       const [tx, ty] = list[next++], a = await chmTile(tx, ty);
-      if (over) return;
+      if (over || (sig && sig.aborted)) return;
       if (a) { T[(ty - ty0) * nx + tx - tx0] = a; got++; } else if (a === false) fail++;
       prog(++done / list.length, `Gemeten boomhoogtes laden (${done}/${list.length} tegels)`);
     }
   };
-  await Promise.race([Promise.all(Array.from({length:Math.min(8, list.length)}, worker)), new Promise(r => setTimeout(r, 25000))]);
+  let tm;
+  await Promise.race([Promise.all(Array.from({length:Math.min(8, list.length)}, worker)), new Promise(r => tm = setTimeout(r, 25000))]);
+  clearTimeout(tm);
   over = true;
+  live(sig);
   g.chmMiss = list.length - done + fail; // mislukt of niet op tijd geladen
   if (!got) return;
   const tile = (px, py) => { const x = (px >> 8) - tx0, y = (py >> 8) - ty0; return x >= 0 && x < nx && y >= 0 && y < ny ? T[y * nx + x] : undefined; };
@@ -713,7 +778,7 @@ async function loadChm(g, prog = () => {}) {
   const gy0 = Math.max(0, Math.floor(ty0 * 256 / f) - g.y0), gy1 = Math.min(g.h, Math.ceil((ty1 + 1) * 256 / f) - g.y0);
   let t0 = performance.now();
   for (let gy = gy0; gy < gy1; gy++) {
-    if (performance.now() - t0 > 60) { await new Promise(r => setTimeout(r)); t0 = performance.now(); } // scherm laten bijwerken
+    if (performance.now() - t0 > 60) { await new Promise(r => setTimeout(r)); live(sig); t0 = performance.now(); } // scherm laten bijwerken
     const py0 = Math.floor((g.y0 + gy) * f), py1 = Math.max(py0 + 1, Math.floor((g.y0 + gy + 1) * f));
     for (let gx = gx0; gx < gx1; gx++) {
       const px0 = Math.floor((g.x0 + gx) * f), px1 = Math.max(px0 + 1, Math.floor((g.x0 + gx + 1) * f));
@@ -1072,7 +1137,7 @@ new ResizeObserver(() => drawProfile()).observe($('#chartw'));
 
 /* ---------- dekkingscirkel rond A ---------- */
 // Waar binnen de straal heeft de drone, op de ingestelde hoogte, vrij zicht op antenne A? Zelfde terrein, bomen en gebouwen als de lijn.
-let GC = null, covId = 0, covT = 0;
+let GC = null, covId = 0, covT = 0, covCtl = null;
 function ring(lng, lat, Rm) {
   const c = [], cl = Math.cos(lat * RAD);
   for (let i = 0; i <= 96; i++) { const a = i / 96 * 2 * Math.PI; c.push([lng + Rm * Math.cos(a) / (111320 * cl), lat + Rm * Math.sin(a) / 110574]); }
@@ -1085,29 +1150,39 @@ function ring(lng, lat, Rm) {
 }
 function covMsg(t) { $('#covInfo').hidden = false; $('#covTxt').textContent = t; }
 function clearCov() {
-  covId++; GC = null;
-  for (const id of ['vs', 'ring']) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); }
+  covId++; GC = null; clearTimeout(covT);
+  if (covCtl) { covCtl.abort(); covCtl = null; }
+  dropLayer('vs'); dropLayer('ring');
   $('#covInfo').hidden = true;
 }
 async function coverage() {
   if (!S.cov || !pt) return clearCov();
   const id = ++covId, A = pt.slice(), Rm = S.covR * 1000;
+  if (covCtl) covCtl.abort(); // de vorige cirkel stopt meteen
+  const ctl = covCtl = new AbortController(), sig = ctl.signal;
+  // de oude cirkel geldt niet meer: weg ermee, dan is ook het geheugen vrij voor de nieuwe
+  GC = null; clearTimeout(covT); dropLayer('vs');
   await ready; await gebLoad;
   if (id !== covId) return;
   ring(A[0], A[1], Rm);
-  covMsg('Dekking: hoogtedata laden…');
+  covMsg('Dekking: wacht op de lijn…');
   try {
-    const g = await buildCircle(A, Rm, (f, t) => id === covId && covMsg(`Dekking: ${t.toLowerCase()}`));
-    if (id !== covId) return;
-    covMsg('Dekking: gemeten boomhoogtes laden…');
-    await loadChm(g, (f, t) => id === covId && covMsg(`Dekking: ${t.toLowerCase()}`));
+    // na de lijn A–B: die wil je het eerst zien, en twee grote rasters tegelijk is op de telefoon te veel
+    const g = await heavy(async () => {
+      live(sig);
+      covMsg('Dekking: hoogtedata laden…');
+      const g = await buildCircle(A, Rm, (f, t) => id === covId && covMsg(`Dekking: ${t.toLowerCase()}`), sig);
+      covMsg('Dekking: gemeten boomhoogtes laden…');
+      await loadChm(g, (f, t) => id === covId && covMsg(`Dekking: ${t.toLowerCase()}`), sig);
+      return g;
+    });
     if (id !== covId) return;
     GC = g; g.forestOK = null; covDraw(); // eerst terrein en gemeten bomen
-    try { const o = await osmArea(g); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
-    catch { g.forestOK = false; }
+    try { const o = await osmArea(g, sig); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
+    catch (e) { if (e.message === STALE) throw e; g.forestOK = false; }
     if (id !== covId) return;
     covDraw();
-  } catch (e) { if (id === covId) covMsg('Dekking lukt niet: ' + e.message); }
+  } catch (e) { if (id === covId && e.message !== STALE) covMsg('Dekking lukt niet: ' + e.message); }
 }
 function covDraw() {
   const g = GC;
@@ -1116,7 +1191,7 @@ function covDraw() {
   const vis = g.vis = viewshed(g, S.antA, S.dRef === 'agl' ? S.dH : 0, S.useTrees, ok, S.dRef === 'amsl' ? S.dH : null, S.useObs && ok);
   let v = 0, all = 0;
   for (const x of vis) { if (x) all++; if (x === 2) v++; }
-  setLayer('vs', i => vis[i] === 2 ? [255, 208, 40, 150] : vis[i] === 1 ? [20, 34, 34, 105] : null, g);
+  setLayer('vs', i => vis[i] === 2 ? C_VIS : vis[i] === 1 ? C_HID : null, g);
   const extra = g.forestOK === null ? ' Bos, gebouwen en masten worden nog opgehaald…' : g.forestOK === false ? ' Bos, gebouwen en masten (OSM) niet bereikbaar: alleen terrein en gemeten bomen.' : '';
   const miss = g.chmMiss ? ` ${g.chmMiss} boomtegels niet geladen (traag netwerk).` : '';
   covMsg(`Drone op ${hFmt(S.dH)} ${S.dRef.toUpperCase()} heeft zicht op A boven ${Math.round(v / all * 100)}% van de cirkel (${S.covR} km).${extra}${miss}`);
@@ -1143,8 +1218,8 @@ function setA(c) {
   if (!marker) marker = pin('A', c => setA(c));
   marker.setLngLat(c).addTo(map);
   pointsUI();
-  coverage();
   if (linkB) calc(); else msg('Tik nu op de kaart voor de plek van drone B.');
+  coverage(); // na calc: zo krijgt de lijn als eerste een beurt
 }
 function setB(c) {
   linkB = c;
@@ -1194,31 +1269,37 @@ function frame() {
 async function calc() {
   if (!pt || !linkB) return;
   const id = ++runId;
+  if (runCtl) runCtl.abort(); // de vorige berekening stopt meteen (laden, Overpass, boomtegels)
+  const ctl = runCtl = new AbortController(), sig = ctl.signal;
   busy = true;
   await ready; await gebLoad;
   if (id !== runId) return;
   RES = null; VW = null; openSheet(); frame();
+  G = null; dropLayer('bos'); // oud raster loslaten, zodat het geheugen vrij is voor het nieuwe
   $('#tiles').innerHTML = ''; $('#foot').innerHTML = ''; $('#prof').innerHTML = '';
   if (markerX) { markerX.remove(); markerX = null; }
   try {
     progress(0, 'Hoogtedata laden…');
-    const g = await buildGrid(pt, linkB);
-    if (id !== runId) return;
-    progress(0, 'Gemeten boomhoogtes laden…');
-    await loadChm(g, (f, t) => id === runId && progress(f, t));
+    const g = await heavy(async () => {
+      live(sig);
+      const g = await buildGrid(pt, linkB, sig);
+      progress(0, 'Gemeten boomhoogtes laden…');
+      await loadChm(g, (f, t) => id === runId && progress(f, t), sig);
+      return g;
+    });
     if (id !== runId) return;
     G = g; busy = false;
     const wantForest = (S.useTrees || S.showForest) && lineCov(g) < 0.999;
     if (wantForest || S.useObs) {
       g.forestOK = null; g.hasForest = wantForest;
       progress(null); linkUpdate(); // eerst terrein en gemeten bomen laten zien
-      try { const o = await osmData(g, wantForest); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
-      catch { g.forestOK = false; }
+      try { const o = await osmData(g, wantForest, sig); rasterForest(g, o.forest); rasterObs(g, o); g.forestOK = true; }
+      catch (e) { if (e.message === STALE) throw e; g.forestOK = false; }
       if (id !== runId) return;
     }
     progress(null); linkUpdate(); drawForest();
   } catch (e) {
-    if (id === runId) { progress(null); const v = $('#verdict'); v.className = 'bad'; v.innerHTML = `Er ging iets mis<small>${e.message}. Controleer je verbinding en probeer opnieuw.</small>`; }
+    if (id === runId && e.message !== STALE) { progress(null); const v = $('#verdict'); v.className = 'bad'; v.innerHTML = `Er ging iets mis<small>${e.message}. Controleer je verbinding en probeer opnieuw.</small>`; }
   }
   if (id === runId) busy = false;
 }
@@ -1233,11 +1314,12 @@ function update() {
 
 /* ---------- invoer ---------- */
 function clearAll() {
-  runId++; busy = false; pt = null; linkB = null; G = null; RES = null; pickA = false;
+  runId++; busy = false; if (runCtl) { runCtl.abort(); runCtl = null; } pt = null; linkB = null; G = null; RES = null; pickA = false;
   for (const m of [marker, markerB, markerX]) if (m) m.remove();
   marker = markerB = markerX = null;
-  for (const id of ['bos', 'linkln-c', 'linkln', 'hov', 'zseg']) { if (map.getLayer(id)) map.removeLayer(id); }
-  for (const id of ['bos', 'linkln', 'hov', 'zseg']) { if (map.getSource(id)) map.removeSource(id); }
+  dropLayer('bos');
+  for (const id of ['linkln-c', 'linkln', 'hov', 'zseg']) { if (map.getLayer(id)) map.removeLayer(id); }
+  for (const id of ['linkln', 'hov', 'zseg']) { if (map.getSource(id)) map.removeSource(id); }
   clearCov(); closeSheet(); $('#showRes').hidden = true; pointsUI();
   msg('Tik op de kaart voor grondstation A. Coördinaten (MGRS of graden) kun je ook in het zoekveld typen.');
 }
@@ -1266,7 +1348,7 @@ $('#newA').onclick = () => { pickA = true; pointsUI(); msg('Tik op de kaart voor
 $('#swapAB').onclick = () => {
   if (!pt || !linkB) return;
   [pt, linkB] = [linkB, pt];
-  marker.setLngLat(pt); markerB.setLngLat(linkB); pointsUI(); coverage(); calc();
+  marker.setLngLat(pt); markerB.setLngLat(linkB); pointsUI(); calc(); coverage();
 };
 // vlieghoogte drone: intern in meters, op het scherm in voet of meter
 function droneUI() {
