@@ -129,7 +129,7 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
   <h1>Dronebereik</h1>
   <p class="sub fold">Zichtlijn van grondstation naar drone, over terrein, bomen en gebouwen</p>
   <form id="zoek" class="row fold" role="search">
-    <input type="search" id="q" placeholder="Plaats, berg, MGRS of 46.59, 7.91" aria-label="Zoek een plaats" autocomplete="off">
+    <input type="search" id="q" placeholder="Plaats, MGRS of 52.10, 5.39" aria-label="Zoek een plaats" autocomplete="off">
     <button type="button" id="gps" title="Mijn locatie als grondstation A" aria-label="Mijn locatie als grondstation A">◎</button>
   </form>
   <ul id="res" class="fold"></ul>
@@ -233,7 +233,7 @@ style.sources.dem = demSrc; style.sources.dem2 = {...demSrc};
 style.layers.push({id:'shade', type:'hillshade', source:'dem2', paint:{'hillshade-exaggeration':0.3, 'hillshade-shadow-color':'#22322c'}});
 if (S.terrain) style.terrain = {source:'dem', exaggeration:1};
 
-const map = new maplibregl.Map({container:'map', style, center:[7.905, 46.59], zoom:11.6, pitch:55, bearing:-25, maxPitch:80, hash:'pos', attributionControl:{compact:true}});
+const map = new maplibregl.Map({container:'map', style, center:[5.39, 52.10], zoom:10, pitch:45, bearing:0, maxPitch:80, hash:'pos', attributionControl:{compact:true}});
 map.addControl(new maplibregl.NavigationControl({visualizePitch:true}), 'top-right');
 map.addControl(new maplibregl.ScaleControl({unit:'metric'}), 'bottom-left');
 
