@@ -1,0 +1,3 @@
+Kaarticonen (sprites/v4/light) uit github.com/protomaps/basemaps-assets.
+Afgeleid van tangrams/icons (MIT-licentie).
+Lettertypen in fonts/ (Noto Sans): SIL Open Font License, zie fonts/OFL.txt.

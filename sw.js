@@ -3,9 +3,10 @@
 // Kaart-, hoogte- en boomtegels: eerst cache, zodat gebieden die je al bekeken hebt
 // ook zonder bereik (in de bergen) werken en niet steeds opnieuw over 4G komen.
 // Pakketbestanden (.pmtiles) gaan er niet in: die bewaart de app zelf, anders staan ze er dubbel.
-const C = 'uzk-v16', APP = 'uzk-app-2';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'lib/maplibre-gl.js', 'lib/maplibre-gl.css', 'lib/mgrs.min.js', 'lib/pmtiles.js',
-  'fonts/Noto Sans Medium/0-255.pbf', 'fonts/Noto Sans Medium/256-511.pbf', 'fonts/Noto Sans Medium/8192-8447.pbf', 'boom/gebieden.json'];
+const C = 'uzk-v16', APP = 'uzk-app-3';
+const FONTS = ['Noto Sans Medium', 'Noto Sans Regular', 'Noto Sans Italic'].flatMap(f => ['0-255', '256-511', '8192-8447'].map(r => `fonts/${f}/${r}.pbf`));
+const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'lib/maplibre-gl.js', 'lib/maplibre-gl.css', 'lib/mgrs.min.js', 'lib/pmtiles.js', 'lib/basemaps.js',
+  'sprites/light.json', 'sprites/light.png', 'sprites/light@2x.json', 'sprites/light@2x.png', 'boom/gebieden.json', ...FONTS];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(APP).then(c => Promise.all(SHELL.map(u => c.add(new Request(u, {cache: 'no-cache'})).catch(() => {})))).then(() => self.skipWaiting())
 ));

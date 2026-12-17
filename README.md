@@ -48,23 +48,39 @@ Waarom vooraf: de bronbestanden staan op AWS zonder CORS, dus een browser mag ze
 
 ## Offline pakketten
 
-Met een pakket rekent de app zonder internet: hoogtes en obstakels komen dan van het toestel zelf in plaats van van Mapterhorn en Overpass. Een pakket is een of meer `.pmtiles`-bestanden:
+Met een pakket werkt de app zonder internet: hoogtes, obstakels en de ondergrondkaart komen dan van het toestel zelf in plaats van van Mapterhorn, Overpass en de kaartdiensten. Een pakket is een of meer `.pmtiles`-bestanden:
 
 - `<naam>-terrein.pmtiles`: grondhoogte, Terrarium-gecodeerd (512 px), afgerond op 0,25 m;
-- `<naam>-obstakels.pmtiles`: gemeten obstakels op ~6 m (pixelzoom 14), rood = hoogte in m, groen = soort (0 bomen, 1 gebouw, 11 onbekend).
+- `<naam>-obstakels.pmtiles`: gemeten obstakels op ~6 m (pixelzoom 14), rood = hoogte in m, groen = soort (0 bomen, 1 gebouw, 2–10 masten en torens, 11 onbekend);
+- `<naam>-kaart.pmtiles`: de ondergrondkaart (vector, Protomaps/OpenStreetMap), in de app te kiezen als **Offline kaart (pakket)**.
 
 Maken (eenmalig `pip install numpy rasterio pmtiles pillow`):
 
 ```powershell
-python tools\pakket.py utrecht --punt 52.09,5.12 --straal 15
-python tools\pakket.py nederland --land NL
+# Nederland met AHN: terrein op ~6 m (met --terrein-zoom 14 op ~3 m), bomen en gebouwen uit AHN op ~6 m
+python tools\pakket.py utrecht --punt 52.09,5.12 --straal 15 --terrein ahn --obstakels ahn
+python tools\pakket.py nederland --land NL --terrein ahn --obstakels ahn
+
+# elders: terrein van Mapterhorn, bomen van Meta & WRI
+python tools\pakket.py alpen --bbox 7.5,46.3,8.2,46.7
 ```
 
-Bronnen nu: terrein uit Copernicus GLO-30 (30 m, wereldwijd, van AWS Open Data; ook eigen GeoTIFF's zoals AHN, die erover heen gaan) en bomen uit Meta & WRI. De bestanden komen in `pakketten/` (staat niet in git). Een gebied van 15×10 km is ongeveer 3 MB.
+Opties:
 
-In de app: **Offline pakketten → Bestand kiezen** (of een adres invullen). De app bewaart ze in zijn eigen opslag (OPFS; vraagt de browser om ze niet op te ruimen) en tekent hun gebied met een paarse stippellijn. Binnen dat gebied gebruikt hij alleen het pakket; fijner dan het pakket wordt opgeschaald. **Geen internet gebruiken** slaat alle online bronnen over, zodat er bij zwak bereik niet op time-outs gewacht wordt. Ook de app zelf (MapLibre, MGRS, PMTiles en het lettertype staan in `lib/` en `fonts/`) werkt na één bezoek zonder internet.
+| optie | waarden | standaard |
+|---|---|---|
+| `--terrein` | `mapterhorn` (wereld, tot ~1 m in delen van Europa), `copernicus` (GLO-30, 30 m, wereld), `ahn` (NL), of een map met eigen GeoTIFF's; combineren met komma's, de laatste gaat erover heen | `mapterhorn` |
+| `--obstakels` | `meta` (boomhoogtes, wereld), `ahn` (bomen én gebouwen gemeten, NL), `geen` | `meta` |
+| `--kaart` | hoogste zoom van de ondergrondkaart, `0` = geen kaart | `14` |
+| `--terrein-zoom` | hoogste zoom van het terrein: 12 ≈ 12 m, 13 ≈ 6 m, 14 ≈ 3 m (in NL) | passend bij de bron |
+| `--geen-masten` | bij `--obstakels ahn`: geen masten en torens uit OSM ophalen | |
+| `--draden` | aantal gelijktijdige downloads | `8` |
 
-Nog niet offline: de ondergrondkaart (komt van internet; zonder bereik zie je alleen het reliëf), en gebouwen en masten (die komen nog uit OSM; een pakket met AHN-hoogtes, dat gebouwen meteen meemeet, volgt).
+De bestanden komen in `pakketten/` (staat niet in git). Groottes, gemeten op een gebied van 10×10 km rond Zeist met AHN: terrein 2,3 MB, obstakels 2,1 MB, kaart 4,4 MB. Heel Nederland komt daarmee op orde van 1–2 GB terrein en obstakels plus ~1 GB kaart. AHN haalt per kaartblad alleen de benodigde stukken op (geen downloads van honderden GB), maar heel Nederland duurt al gauw een paar uur.
+
+In de app: **Offline pakketten → Bestand kiezen** (of een adres invullen). De app bewaart ze in zijn eigen opslag (OPFS; vraagt de browser om ze niet op te ruimen) en tekent hun gebied met een paarse stippellijn. Binnen dat gebied gebruikt hij alleen het pakket; fijner dan het pakket wordt opgeschaald. **Geen internet gebruiken** slaat alle online bronnen over, zodat er bij zwak bereik niet op time-outs gewacht wordt, en zet de ondergrond op de offline kaart. Ook de app zelf (MapLibre, MGRS, PMTiles, de kaartstijl, lettertypes en pictogrammen staan in `lib/`, `fonts/` en `sprites/`) werkt na één bezoek zonder internet.
+
+Een pakket met `--obstakels ahn` meet gebouwen zelf, dus binnen dat gebied vraagt de app OSM niet meer om gebouwen. Masten en torens komen bij het maken uit OSM (Overpass); lukt dat niet, dan bevat het pakket ze niet.
 
 ## Bronnen
 

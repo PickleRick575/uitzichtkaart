@@ -179,7 +179,7 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
     <label class="ck"><input type="checkbox" id="terrain"> 3D-reliëf</label>
     <label class="ck"><input type="checkbox" id="grid"> MGRS-raster en kaartvierkanten</label>
     <div class="row" style="margin:6px 0"><span>Ondergrond</span>
-      <select id="base"><option value="topo">Topografisch</option><option value="foto">Luchtfoto</option><option value="osm">OpenStreetMap</option></select>
+      <select id="base"><option value="topo">Topografisch</option><option value="foto">Luchtfoto</option><option value="osm">OpenStreetMap</option><option value="pakket" hidden>Offline kaart (pakket)</option></select>
     </div>
   </details>
   <details class="fold" id="pakk">
@@ -206,6 +206,7 @@ summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:
 <script src="lib/maplibre-gl.js"></script>
 <script src="lib/mgrs.min.js"></script>
 <script src="lib/pmtiles.js"></script>
+<script src="lib/basemaps.js"></script>
 <script>
 {
 const $ = s => document.querySelector(s);
@@ -242,7 +243,8 @@ const BASES = {
 // Mapterhorn: open hoogtetegels (Terrarium-codering, 512 px). Wereldwijd tot zoom 12 (Copernicus GLO-30),
 // in veel Europese landen veel fijner uit nationale lidar (Zwitserland tot zoom 17).
 const MT_URL = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp', MT_MIN = 12;
-const style = {version:8, sources:{}, layers:[], glyphs:location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + 'fonts/{fontstack}/{range}.pbf'};
+const HERE = location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '');
+const style = {version:8, sources:{}, layers:[], glyphs:HERE + 'fonts/{fontstack}/{range}.pbf', sprite:HERE + 'sprites/light'};
 for (const k in BASES) {
   style.sources['b_'+k] = {type:'raster', tiles:BASES[k].tiles, tileSize:256, maxzoom:BASES[k].max, attribution:BASES[k].attr};
   style.layers.push({id:'b_'+k, type:'raster', source:'b_'+k, layout:{visibility:k === S.base ? 'visible' : 'none'}});
@@ -290,7 +292,9 @@ const pkMark = (name, v) => { const d = pkDone(); if (v) d[name] = v; else delet
 async function pkOpen(file) {
   const pm = new pmtiles.PMTiles(new pmtiles.FileSource(file));
   const h = await pm.getHeader(), m = (await pm.getMetadata()) || {}, u = m.uzk || {};
-  if (!['terrein', 'obstakels'].includes(u.rol)) throw new Error('dit is geen pakket voor Dronebereik');
+  if (!u.rol && h.tileType === 1) u.rol = 'kaart'; // vectortegels, bv. een uitsnede van Protomaps
+  if (!u.rol && /mapterhorn|terrarium/i.test(JSON.stringify(m))) u.rol = 'terrein';
+  if (!['terrein', 'obstakels', 'kaart'].includes(u.rol)) throw new Error('dit is geen pakket voor Dronebereik');
   if ((u.versie || 1) > 1) throw new Error('pakket is te nieuw voor deze versie van de app');
   return {name:file.name, rol:u.rol, pakket:u.pakket || file.name.replace(/\.pmtiles$/i, ''), pm, gebouwen:!!u.gebouwen,
     bbox:[h.minLon, h.minLat, h.maxLon, h.maxLat], minz:h.minZoom, maxz:h.maxZoom, size:file.size, attr:m.attribution || '', datum:u.datum || ''};
@@ -371,7 +375,7 @@ let pkVer = 0;
 function pkChanged() {
   mtCache.clear(); chmCache.clear(); pkVer++;
   for (const id of ['dem', 'dem2']) { const src = map.getSource(id); if (src && src.setTiles) src.setTiles([`uzkt://{z}/{x}/{y}?v=${pkVer}`]); }
-  pkUI(); pkDraw();
+  pkUI(); pkDraw(); pkMap();
   if (pt) { coverage(); if (linkB) calc(); }
 }
 const pkMsg = t => { $('#pkMsg').textContent = t; };
@@ -383,8 +387,8 @@ async function pkUI() {
   for (const [naam, ps] of Object.entries(groups)) for (const p of ps) {
     const li = document.createElement('li'), b = document.createElement('b'), sp = document.createElement('span'), del = document.createElement('button');
     b.textContent = `${naam} · ${p.rol}`;
-    const res = p.rol === 'terrein' ? CIRC * Math.cos((p.bbox[1] + p.bbox[3]) / 2 * RAD) / (512 * 2**p.maxz) : CIRC * Math.cos((p.bbox[1] + p.bbox[3]) / 2 * RAD) / (256 * 2**p.maxz);
-    sp.textContent = `${mb(p.size)} · ~${fmt(res, res < 10 ? 1 : 0)} m${p.rol === 'obstakels' ? (p.gebouwen ? ' · bomen en gebouwen' : ' · bomen') : ''}${p.datum ? ' · ' + p.datum : ''}`;
+    const res = p.rol === 'kaart' ? CIRC * Math.cos((p.bbox[1] + p.bbox[3]) / 2 * RAD) / (256 * 2**p.maxz) : p.rol === 'terrein' ? CIRC * Math.cos((p.bbox[1] + p.bbox[3]) / 2 * RAD) / (512 * 2**p.maxz) : CIRC * Math.cos((p.bbox[1] + p.bbox[3]) / 2 * RAD) / (256 * 2**p.maxz);
+    sp.textContent = p.rol === 'kaart' ? `${mb(p.size)} · ondergrond tot zoom ${p.maxz}${p.datum ? ' · ' + p.datum : ''}` : `${mb(p.size)} · ~${fmt(res, res < 10 ? 1 : 0)} m${p.rol === 'obstakels' ? (p.gebouwen ? ' · bomen en gebouwen' : ' · bomen') : ''}${p.datum ? ' · ' + p.datum : ''}`;
     del.type = 'button'; del.textContent = 'Verwijder';
     del.onclick = () => { if (confirm(`Pakketbestand ${p.name} van dit toestel verwijderen?`)) pkDelete(p.name); };
     li.append(b, sp, del); ul.append(li);
@@ -393,6 +397,37 @@ async function pkUI() {
   let use = hasOPFS ? '' : 'Deze browser kan pakketten niet bewaren: na herladen opnieuw kiezen.';
   try { const e = await navigator.storage.estimate(); if (e && e.quota) use = `Opslag: ${mb(e.usage || 0)} van ${mb(e.quota)} gebruikt`; } catch {}
   $('#pkUse').textContent = use;
+}
+// Ondergrond uit een kaartpakket (Protomaps-vectortegels), met de stijl van @protomaps/basemaps
+const pmProto = new pmtiles.Protocol();
+maplibregl.addProtocol('pmtiles', pmProto.tile);
+let pkMapIds = [];
+let mapReady = false; // isStyleLoaded() is ook false zolang er tegels laden
+function pkMap() {
+  if (!mapReady) return;
+  for (const id of pkMapIds) if (map.getLayer(id)) map.removeLayer(id);
+  for (const id of Object.keys(map.getStyle().sources)) if (id.startsWith('pkm')) map.removeSource(id);
+  pkMapIds = [];
+  const kp = PK.filter(p => p.rol === 'kaart');
+  $('#base option[value=pakket]').hidden = !kp.length;
+  if (!kp.length && S.base === 'pakket') { S.base = 'topo'; $('#base').value = 'topo'; baseShow(); }
+  const order = map.getStyle().layers.map(l => l.id), after = order[order.indexOf('shade') + 1];
+  kp.forEach((p, n) => {
+    pmProto.add(p.pm);
+    const src = 'pkm' + n;
+    map.addSource(src, {type:'vector', url:'pmtiles://' + p.pm.source.getKey(), attribution:'<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>'});
+    for (const l of basemaps.layers(src, basemaps.namedFlavor('light'), {lang:'nl'})) {
+      if (n && l.type === 'background') continue;
+      const id = `${src}_${l.id}`;
+      l.id = id; l.layout = {...(l.layout || {}), visibility:S.base === 'pakket' ? 'visible' : 'none'};
+      map.addLayer(l, l.type === 'symbol' ? (after && map.getLayer(after) ? after : undefined) : 'shade'); // labels boven de schaduw
+      pkMapIds.push(id);
+    }
+  });
+}
+function baseShow() {
+  for (const k in BASES) map.setLayoutProperty('b_' + k, 'visibility', k === S.base ? 'visible' : 'none');
+  for (const id of pkMapIds) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', S.base === 'pakket' ? 'visible' : 'none');
 }
 // de gebieden van de pakketten als stippellijn op de kaart
 function pkDraw() {
@@ -404,7 +439,7 @@ function pkDraw() {
   }
   const data = {type:'FeatureCollection', features:feats};
   if (!map.getSource('pk')) {
-    if (!map.isStyleLoaded()) return;
+    if (!mapReady) return;
     map.addSource('pk', {type:'geojson', data});
     map.addLayer({id:'pk', type:'line', source:'pk', paint:{'line-color':'#7c3aed', 'line-width':2, 'line-dasharray':[2, 2], 'line-opacity':0.8}});
     map.addLayer({id:'pk-lab', type:'symbol', source:'pk', layout:{'symbol-placement':'line', 'text-field':['concat', 'offline: ', ['get', 'naam']], 'text-font':['Noto Sans Medium'], 'text-size':12}, paint:{'text-color':'#5b21b6', 'text-halo-color':'#ffffffdd', 'text-halo-width':1.6}});
@@ -1114,7 +1149,7 @@ function linkUpdate() {
     + (f ? tile('vrije-ruimteverlies', `${fmt(fspl, 1)} dB`) : '');
   // onderregel: wat telt mee
   const cf = lineCov(G);
-  const trees = !S.useTrees ? 'bomen uit' : cf >= 0.999 ? (G.fromPk ? 'gemeten bomen en obstakels' : 'gemeten bomen') : G.offl ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%), <b>verder geen bos (offline)</b>` : '<b>geen bos (offline, geen pakket)</b>') : G.forestOK ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%) + OSM-bos geschat ${S.tree} m` : `OSM-bos, geschat ${S.tree} m hoog (schuif Boomhoogte)`) : loading ? 'bos wordt opgehaald' : '<b>bos niet geladen</b>';
+  const trees = !S.useTrees ? 'bomen uit' : cf >= 0.999 ? 'gemeten bomen' : G.offl ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%), <b>verder geen bos (offline)</b>` : '<b>geen bos (offline, geen pakket)</b>') : G.forestOK ? (cf > 0 ? `gemeten bomen (${Math.round(cf * 100)}%) + OSM-bos geschat ${S.tree} m` : `OSM-bos, geschat ${S.tree} m hoog (schuif Boomhoogte)`) : loading ? 'bos wordt opgehaald' : '<b>bos niet geladen</b>';
   const obs = !S.useObs ? 'gebouwen uit' : G.fromPk ? 'gebouwen en masten gemeten' : G.offl ? '<b>gebouwen en masten niet meegeteld (offline)</b>' : G.forestOK ? `${fmt(G.nB)} gebouwen, ${fmt(G.nP)} masten/torens langs de lijn` : loading ? 'gebouwen worden opgehaald' : '<b>gebouwen en masten niet geladen (server onbereikbaar)</b>';
   const lg = (c, t) => `<span class="lg"><i style="background:${c}"></i>${t}</span>`;
   $('#foot').innerHTML = lg('#b9a27a', 'terrein') + lg('#2f7d4a', 'bomen') + lg('#8c2828', 'gebouw, mast')
@@ -1625,13 +1660,17 @@ for (const k of ['cov', 'useTrees', 'useObs', 'showForest', 'terrain', 'grid', '
     if (k === 'grid') return gridUpdate();
     if (k === 'cov') return S.cov ? coverage() : clearCov();
     if (k === 'showForest') drawForest();
-    if (k === 'offline') { if (pt) { coverage(); if (linkB) calc(); } return; }
+    if (k === 'offline') {
+      if (S.offline && S.base !== 'pakket' && PK.some(p => p.rol === 'kaart')) { S.base = 'pakket'; $('#base').value = 'pakket'; save(); baseShow(); gridColor(); }
+      if (pt) { coverage(); if (linkB) calc(); }
+      return;
+    }
     update();
   };
 }
 tchips();
 $('#base').value = S.base;
-$('#base').onchange = e => { S.base = e.target.value; save(); gridColor(); for (const k in BASES) map.setLayoutProperty('b_' + k, 'visibility', k === S.base ? 'visible' : 'none'); };
+$('#base').onchange = e => { S.base = e.target.value; save(); gridColor(); baseShow(); };
 $('#tog').onclick = () => $('#panel').classList.toggle('dicht');
 
 $('#zoek').onsubmit = async e => {
@@ -1678,9 +1717,15 @@ $('#gps').onclick = () => {
 };
 
 map.on('load', () => {
+  mapReady = true;
   readyOk();
   gebLoad.then(() => GEB.length && drawGeb());
-  pkLoaded.then(pkDraw);
+  pkLoaded.then(() => {
+    pkDraw();
+    // zonder internet meteen de offline kaart, als die er is
+    if (!netOK() && S.base !== 'pakket' && PK.some(p => p.rol === 'kaart')) { S.base = 'pakket'; $('#base').value = 'pakket'; }
+    pkMap(); baseShow();
+  });
   gridUpdate();
   try { map.setSky({'sky-color':'#8fb8d8', 'horizon-color':'#dde6ea', 'fog-color':'#e3e9ec', 'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.5}); } catch {}
 });
